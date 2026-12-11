@@ -6,6 +6,7 @@ import {
   propagateAll,
   getPodium,
   getRoundRobinStandings,
+  getGrandPrixStandings,
   isBye,
 } from './bracket-engine.js';
 
@@ -35,6 +36,7 @@ function defaultState() {
         matchSize: 2, // 2 (1v1) | 4 (1v1v1v1)
         thirdPlaceMatch: true,
         grandFinalsReset: true,
+        gpRounds: 3,
       },
     },
     tournament: null,
@@ -178,6 +180,12 @@ function renderSetupView(container) {
 
   const formatOptions = [
     {
+      id: 'grand_prix',
+      emoji: '🏎️',
+      title: 'Grand Prix (4-Player Points + Final)',
+      desc: 'Full 4-player races every round! Earn points (4/3/2/1); Top 4 advance to the Grand Final.',
+    },
+    {
       id: 'single',
       emoji: '⚡',
       title: 'Single Elimination',
@@ -236,7 +244,28 @@ function renderSetupView(container) {
         </div>
 
         ${
-          type !== 'round_robin'
+          type === 'grand_prix'
+            ? `
+          <div style="margin-top: 14px;">
+            <span class="field-label">Qualifying Rounds (before Top-4 Grand Final)</span>
+            <div class="segmented-row" style="grid-template-columns: repeat(4, 1fr);">
+              ${[2, 3, 4, 5]
+                .map(
+                  (r) => `
+                <button
+                  type="button"
+                  class="segment-btn ${(options.gpRounds || 3) === r ? 'selected' : ''}"
+                  data-gp-rounds="${r}"
+                >
+                  ${r} Rnds
+                </button>
+              `
+                )
+                .join('')}
+            </div>
+          </div>
+        `
+            : type !== 'round_robin'
             ? `
           <div style="margin-top: 14px;">
             <span class="field-label">Players per Match</span>
@@ -378,12 +407,14 @@ function renderSetupView(container) {
             ${participants.length < 2 ? 'disabled' : ''}
           >
             🚀 Generate ${
-              type === 'single'
+              type === 'grand_prix'
+                ? 'Grand Prix'
+                : type === 'single'
                 ? 'Single Elim'
                 : type === 'double'
                 ? 'Double Elim'
                 : 'Round Robin'
-            } Bracket (${participants.length} Players)
+            } (${participants.length} Players)
           </button>
         </div>
       </section>
@@ -407,6 +438,14 @@ function renderSetupView(container) {
   container.querySelectorAll('[data-match-size]').forEach((btn) => {
     btn.addEventListener('click', () => {
       appState.setup.options.matchSize = Number(btn.dataset.matchSize);
+      saveState();
+      render();
+    });
+  });
+
+  container.querySelectorAll('[data-gp-rounds]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      appState.setup.options.gpRounds = Number(btn.dataset.gpRounds);
       saveState();
       render();
     });
@@ -553,7 +592,9 @@ function renderBracketView(container) {
   const t = appState.tournament;
   const podium = getPodium(t);
   const formatLabel =
-    t.type === 'single'
+    t.type === 'grand_prix'
+      ? 'Grand Prix'
+      : t.type === 'single'
       ? 'Single Elimination'
       : t.type === 'double'
       ? 'Double Elimination'
@@ -585,7 +626,7 @@ function renderBracketView(container) {
           ⇄ ${appState.ui.swapMode ? 'Done Swapping' : 'Swap Matchups'}
         </button>
         ${
-          t.type !== 'round_robin'
+          t.type !== 'round_robin' && t.type !== 'grand_prix'
             ? `
           <button type="button" id="btn-layout-toggle" class="btn btn-secondary btn-sm">
             ${appState.ui.mobileStacked ? '↔ Tree View' : '☰ Stacked View'}
@@ -617,7 +658,9 @@ function renderBracketView(container) {
   `;
 
   let bodyHtml = '';
-  if (t.type === 'round_robin') {
+  if (t.type === 'grand_prix') {
+    bodyHtml = renderGrandPrixBody(t);
+  } else if (t.type === 'round_robin') {
     bodyHtml = renderRoundRobinBody(t);
   } else {
     bodyHtml = renderEliminationBody(t);
@@ -847,6 +890,101 @@ function renderRoundRobinBody(t) {
   `;
 }
 
+function renderGrandPrixBody(t) {
+  const standings = getGrandPrixStandings(t);
+  const gpMatches = t.matches.filter((m) => m.bracket === 'gp');
+  const gfMatch = t.matches.find((m) => m.bracket === 'gf');
+
+  const byRound = new Map();
+  for (const m of gpMatches) {
+    if (!byRound.has(m.round)) byRound.set(m.round, []);
+    byRound.get(m.round).push(m);
+  }
+  const rounds = Array.from(byRound.keys()).sort((a, b) => a - b);
+
+  return `
+    <div class="setup-grid">
+      <section class="card">
+        <h3 class="card-title">
+          <span>📊 Points Standings</span>
+          <span style="font-size:0.75rem;color:var(--text-muted);font-weight:600;">Top 4 → Grand Final</span>
+        </h3>
+        <table class="standings-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Player</th>
+              <th class="num">Pts</th>
+              <th class="num">1st</th>
+              <th class="num">Races</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${standings
+              .map(
+                (row) => `
+              <tr style="${row.rank <= 4 ? 'background: rgba(52, 211, 153, 0.08);' : ''}">
+                <td>${
+                  row.rank === 1
+                    ? '🥇'
+                    : row.rank === 2
+                    ? '🥈'
+                    : row.rank === 3
+                    ? '🥉'
+                    : row.rank === 4
+                    ? '4️⃣'
+                    : row.rank
+                }</td>
+                <td><strong>${escapeHtml(row.participant.name)}</strong></td>
+                <td class="num"><strong>${row.points}</strong></td>
+                <td class="num">${row.wins}</td>
+                <td class="num">${row.races}</td>
+              </tr>
+            `
+              )
+              .join('')}
+          </tbody>
+        </table>
+      </section>
+
+      <section class="card">
+        ${
+          gfMatch
+            ? `
+          <div style="margin-bottom: 16px;">
+            <h3 class="card-title">👑 Grand Final (Top 4)</h3>
+            ${renderPodMatchCard(t, gfMatch)}
+          </div>
+        `
+            : ''
+        }
+
+        <h3 class="card-title">🏎️ Qualifying Races (4/3/2/1 pts)</h3>
+        <div style="display: flex; flex-direction: column; gap: 14px;">
+          ${rounds
+            .map((r) => {
+              const sitOuts = t.meta.sitOutByRound?.[r] || [];
+              return `
+                <div>
+                  <div class="round-header" style="margin-bottom: 8px;">
+                    Round ${r}${sitOuts.length > 0 ? ` • Sitting out: ${escapeHtml(sitOuts.join(', '))}` : ''}
+                  </div>
+                  <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px;">
+                    ${byRound
+                      .get(r)
+                      .map((m) => renderMatchCard(t, m))
+                      .join('')}
+                  </div>
+                </div>
+              `;
+            })
+            .join('')}
+        </div>
+      </section>
+    </div>
+  `;
+}
+
 function renderMatchCard(t, m) {
   if (t.matchSize === 4) {
     return renderPodMatchCard(t, m);
@@ -870,14 +1008,17 @@ function renderMatchCard(t, m) {
 function renderPodMatchCard(t, m) {
   const swappable = appState.ui.swapMode && canSwapSlot(t, m.id);
   const realCount = m.slots.filter((s) => s && !isBye(s)).length;
-  const needed = m.isFinal ? Math.min(3, realCount) : Math.min(2, realCount);
+  const isGp = m.bracket === 'gp';
+  const needed = m.isFinal || isGp ? Math.min(3, realCount) : Math.min(2, realCount);
   const allPopulated = m.slots.every((s) => s !== null);
   const isDone = allPopulated && m.rankings.length >= needed;
   const statusText = m.autoBye
     ? 'AUTO BYE'
     : isDone
     ? 'FINAL'
-    : m.isFinal
+    : !allPopulated
+    ? 'WAITING'
+    : m.isFinal || isGp
     ? `TAP 1ST–${needed === 3 ? '3RD' : '2ND'}`
     : 'TAP TOP 2';
 
@@ -894,9 +1035,10 @@ function renderPodMatchCard(t, m) {
 
 function renderPodSlotButton(m, idx, swappable, isDone, allPopulated) {
   const p = m.slots[idx];
+  const isGp = m.bracket === 'gp';
   const rankPos = m.rankings.indexOf(idx); // 0 -> 1st, 1 -> 2nd, 2 -> 3rd, -1 -> unranked
-  const isAdvancing = rankPos === 0 || rankPos === 1;
-  const isDropped = isDone && rankPos === -1;
+  const isAdvancing = isGp ? rankPos !== -1 : rankPos === 0 || rankPos === 1;
+  const isDropped = isDone && rankPos === -1 && !isGp;
   const isSelected =
     appState.ui.swapSelected &&
     appState.ui.swapSelected.matchId === m.id &&
@@ -918,11 +1060,13 @@ function renderPodSlotButton(m, idx, swappable, isDone, allPopulated) {
   const seedText = p && !isBye(p) && p.seed ? `#${p.seed}` : '';
   const nameText = p ? (isBye(p) ? 'BYE' : escapeHtml(p.name)) : 'TBD';
 
-  const rankLabels = ['🥇 1ST', '🥈 2ND', '🥉 3RD'];
+  const rankLabels = isGp ? ['🥇 +4', '🥈 +3', '🥉 +2'] : ['🥇 1ST', '🥈 2ND', '🥉 3RD'];
   const badgeHtml = swappable
     ? `<span class="slot-badge" style="color:var(--cyan);">${isSelected ? 'SELECTED' : '⇄'}</span>`
     : rankPos !== -1
     ? `<span class="rank-pill r${rankPos + 1}">${rankLabels[rankPos]}</span>`
+    : isGp && isDone && p && !isBye(p)
+    ? `<span class="rank-pill" style="opacity:0.7;">4TH +1</span>`
     : '';
 
   return `

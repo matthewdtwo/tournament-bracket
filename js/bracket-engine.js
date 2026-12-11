@@ -124,18 +124,22 @@ export function createTournament({
     throw new Error('At least 2 participants are required.');
   }
 
-  const matchSize = type === 'round_robin' ? 2 : options.matchSize === 4 ? 4 : 2;
+  const matchSize =
+    type === 'grand_prix' ? 4 : type === 'round_robin' ? 2 : options.matchSize === 4 ? 4 : 2;
 
   const normalizedOptions = {
     matchSize,
     thirdPlaceMatch: options.thirdPlaceMatch ?? true,
     grandFinalsReset: options.grandFinalsReset ?? true,
+    gpRounds: Math.max(1, Math.min(8, Number(options.gpRounds) || 3)),
   };
 
   let matches = [];
   let meta = {};
 
-  if (matchSize === 4) {
+  if (type === 'grand_prix') {
+    ({ matches, meta } = buildGrandPrix(cleanParticipants, normalizedOptions.gpRounds));
+  } else if (matchSize === 4) {
     if (type === 'single') {
       ({ matches, meta } = buildPodSingleElimination(cleanParticipants));
     } else if (type === 'double') {
@@ -610,6 +614,183 @@ function buildPodDoubleElimination(participants) {
   };
 }
 
+/* ==================== GRAND PRIX (4-PLAYER POINTS + TOP 4 FINAL) ==================== */
+
+const GP_POINTS = [4, 3, 2, 1];
+
+function buildGrandPrix(participants, gpRounds = 3) {
+  const n = participants.length;
+  const heatsPerRound = Math.max(1, Math.floor(n / 4));
+  const activePerRound = Math.min(n, heatsPerRound * 4);
+
+  const playedCount = new Map(participants.map((p) => [p.id, 0]));
+  const oppCount = new Map();
+  const pairKey = (a, b) => (a < b ? `${a}|${b}` : `${b}|${a}`);
+
+  const matches = [];
+  const sitOutByRound = {};
+
+  for (let r = 1; r <= gpRounds; r++) {
+    // Pick players with fewest races played so far (rotating tie-break)
+    const ordered = [...participants].sort((a, b) => {
+      const diff = playedCount.get(a.id) - playedCount.get(b.id);
+      if (diff !== 0) return diff;
+      const aRot = (a.seed - 1 + (r - 1) * 3) % n;
+      const bRot = (b.seed - 1 + (r - 1) * 3) % n;
+      return aRot - bRot;
+    });
+
+    const active = ordered.slice(0, activePerRound);
+    const sittingOut = ordered.slice(activePerRound);
+    if (sittingOut.length > 0) {
+      sitOutByRound[r] = sittingOut.map((p) => p.name);
+    }
+
+    // Partition active players into heats of 4 minimizing repeat opponents
+    const pool = [...active];
+    for (let h = 0; h < heatsPerRound; h++) {
+      const heat = [pool.shift()];
+      while (heat.length < 4 && pool.length > 0) {
+        let bestIdx = 0;
+        let bestScore = Infinity;
+        for (let idx = 0; idx < pool.length; idx++) {
+          const cand = pool[idx];
+          let score = 0;
+          for (const member of heat) {
+            score += oppCount.get(pairKey(cand.id, member.id)) || 0;
+          }
+          if (score < bestScore) {
+            bestScore = score;
+            bestIdx = idx;
+          }
+        }
+        heat.push(pool.splice(bestIdx, 1)[0]);
+      }
+
+      for (const p of heat) {
+        playedCount.set(p.id, playedCount.get(p.id) + 1);
+      }
+      for (let i = 0; i < heat.length; i++) {
+        for (let j = i + 1; j < heat.length; j++) {
+          const k = pairKey(heat[i].id, heat[j].id);
+          oppCount.set(k, (oppCount.get(k) || 0) + 1);
+        }
+      }
+
+      while (heat.length < 4) heat.push(createByeParticipant());
+
+      matches.push(
+        makePodMatch({
+          id: `gp_r${r}_m${h + 1}`,
+          bracket: 'gp',
+          round: r,
+          index: h,
+          label: `Round ${r} • Race ${h + 1}`,
+          slots: heat,
+          isFinal: false,
+        })
+      );
+    }
+  }
+
+  matches.push(
+    makePodMatch({
+      id: 'gf_m1',
+      bracket: 'gf',
+      round: 1,
+      index: 0,
+      label: 'Grand Final (Top 4)',
+      slots: [null, null, null, null],
+      isFinal: true,
+    })
+  );
+
+  return {
+    matches,
+    meta: {
+      gpRounds,
+      heatsPerRound,
+      sitOutByRound,
+    },
+  };
+}
+
+export function getGrandPrixStandings(state) {
+  const stats = new Map();
+  for (const p of state.participants) {
+    stats.set(p.id, {
+      participant: p,
+      points: 0,
+      races: 0,
+      wins: 0,
+    });
+  }
+
+  for (const m of state.matches) {
+    if (m.bracket !== 'gp') continue;
+    const realIndices = [0, 1, 2, 3].filter((i) => m.slots[i] && !isBye(m.slots[i]));
+    const needed = Math.min(3, realIndices.length);
+    if (m.rankings.length < needed) continue;
+
+    // Ranked players get points [4, 3, 2, 1]; remaining real player gets 4th place (1 pt)
+    const finishOrder = [
+      ...m.rankings,
+      ...realIndices.filter((i) => !m.rankings.includes(i)),
+    ];
+
+    finishOrder.forEach((slotIdx, pos) => {
+      const p = m.slots[slotIdx];
+      if (!p || isBye(p) || !stats.has(p.id)) return;
+      const row = stats.get(p.id);
+      row.races++;
+      row.points += GP_POINTS[pos] ?? 1;
+      if (pos === 0) row.wins++;
+    });
+  }
+
+  const rows = Array.from(stats.values());
+  rows.sort((a, b) => {
+    if (b.points !== a.points) return b.points - a.points;
+    if (b.wins !== a.wins) return b.wins - a.wins;
+    const aAvg = a.races > 0 ? a.points / a.races : 0;
+    const bAvg = b.races > 0 ? b.points / b.races : 0;
+    if (bAvg !== aAvg) return bAvg - aAvg;
+    return a.participant.seed - b.participant.seed;
+  });
+
+  return rows.map((row, idx) => ({ ...row, rank: idx + 1 }));
+}
+
+function propagateGrandPrix(state) {
+  const map = getMatchMap(state);
+  const gf = map.get('gf_m1');
+  if (!gf) return;
+
+  const gpMatches = state.matches.filter((m) => m.bracket === 'gp');
+  const allComplete =
+    gpMatches.length > 0 &&
+    gpMatches.every((m) => {
+      const realCount = m.slots.filter((s) => s && !isBye(s)).length;
+      return m.rankings.length >= Math.min(3, realCount);
+    });
+
+  if (!allComplete) {
+    if (gf.slots.some((s) => s !== null) || gf.rankings.length > 0) {
+      gf.slots = [null, null, null, null];
+      gf.rankings = [];
+    }
+    return;
+  }
+
+  const standings = getGrandPrixStandings(state);
+  const nextSlots = [0, 1, 2, 3].map((i) => standings[i]?.participant || createByeParticipant());
+  const changed = nextSlots.some((s, i) => gf.slots[i]?.id !== s?.id);
+  if (changed) {
+    gf.slots = nextSlots;
+    gf.rankings = [];
+  }
+}
+
 /* ==================== PROPAGATION & MUTATIONS ==================== */
 
 export function getMatchMap(state) {
@@ -621,6 +802,10 @@ export function getMatchMap(state) {
 }
 
 export function propagateAll(state) {
+  if (state.type === 'grand_prix') {
+    propagateGrandPrix(state);
+    return;
+  }
   if (state.matchSize === 4) {
     propagatePodAll(state);
     return;
@@ -846,7 +1031,8 @@ export function togglePodSlotRank(state, matchId, slotIndex) {
   if (!p || isBye(p)) return false;
 
   const realCount = match.slots.filter((s) => !isBye(s)).length;
-  const maxRanks = match.isFinal ? Math.min(3, realCount) : Math.min(2, realCount);
+  const maxRanks =
+    match.isFinal || match.bracket === 'gp' ? Math.min(3, realCount) : Math.min(2, realCount);
 
   const existingPos = match.rankings.indexOf(slotIndex);
   if (existingPos !== -1) {
@@ -901,6 +1087,9 @@ export function canSwapSlot(state, matchId) {
   const map = getMatchMap(state);
   const m = map.get(matchId);
   if (!m) return false;
+  if (state.type === 'grand_prix') {
+    return m.bracket === 'gp' && m.rankings.length === 0;
+  }
   if (state.matchSize === 4) {
     return m.bracket === 'wb' && m.round === 1 && (m.rankings.length === 0 || m.autoBye);
   }
@@ -998,7 +1187,7 @@ export function getPodium(state) {
 
   if (state.matchSize === 4) {
     const finalMatch =
-      state.type === 'double' && state.participants.length > 4
+      state.type === 'grand_prix' || (state.type === 'double' && state.participants.length > 4)
         ? map.get('gf_m1')
         : map.get(`wb_r${state.meta.wbRounds}_m1`);
 
