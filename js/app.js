@@ -30,12 +30,7 @@ function defaultState() {
     setup: {
       name: 'Mario Kart Party Cup',
       type: 'single', // 'single' | 'double' | 'round_robin'
-      participants: [
-        { id: 'p_1', name: 'Mario' },
-        { id: 'p_2', name: 'Luigi' },
-        { id: 'p_3', name: 'Peach' },
-        { id: 'p_4', name: 'Yoshi' },
-      ],
+      participants: [],
       options: {
         thirdPlaceMatch: true,
         grandFinalsReset: true,
