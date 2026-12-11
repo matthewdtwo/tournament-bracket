@@ -1,8 +1,8 @@
 /**
  * Pure tournament bracket engine supporting:
- * - Single Elimination (with optional 3rd place match)
- * - Double Elimination (with optional Grand Finals reset)
- * - Round Robin
+ * - Single Elimination (1v1 or 1v1v1v1 4-player heats)
+ * - Double Elimination (1v1 or 1v1v1v1 4-player heats)
+ * - Round Robin (1v1)
  *
  * Designed for zero-dependency ES module usage in browser or tests.
  */
@@ -19,9 +19,6 @@ export function isBye(participant) {
 
 /**
  * Generates standard bracket seeding order for power-of-2 size P.
- * E.g. P=4 -> [0, 3, 1, 2]; P=8 -> [0, 7, 3, 4, 1, 6, 2, 5]
- * This ensures top seeds are separated and BYEs (at the end of the list)
- * never face each other in Round 1.
  */
 export function getSeedOrder(bracketSize) {
   let order = [0, 1];
@@ -51,8 +48,8 @@ function makeMatch({
   label = '',
   a = null,
   b = null,
-  nextWin = null, // { matchId, slot: 'a' | 'b' }
-  nextLose = null, // { matchId, slot: 'a' | 'b' }
+  nextWin = null,
+  nextLose = null,
 }) {
   return {
     id,
@@ -69,17 +66,37 @@ function makeMatch({
   };
 }
 
-/**
- * Returns the winning participant object of a match, or null if undecided.
- */
+function makePodMatch({
+  id,
+  bracket,
+  round,
+  index,
+  label = '',
+  slots = [null, null, null, null],
+  isFinal = false,
+  nextWin = null, // { matchId, slots: [idx1, idx2] }
+  nextLose = null, // { matchId, slots: [idx1, idx2] }
+}) {
+  return {
+    id,
+    bracket,
+    round,
+    index,
+    label,
+    slots,
+    rankings: [], // ordered slot indices [0..3], e.g. [2, 0] = slot 2 1st, slot 0 2nd
+    isFinal,
+    autoBye: false,
+    nextWin,
+    nextLose,
+  };
+}
+
 export function getMatchWinner(match) {
   if (!match || !match.winner) return null;
   return match.winner === 'a' ? match.a : match.b;
 }
 
-/**
- * Returns the losing participant object of a match, or null if undecided.
- */
 export function getMatchLoser(match) {
   if (!match || !match.winner) return null;
   return match.winner === 'a' ? match.b : match.a;
@@ -107,7 +124,10 @@ export function createTournament({
     throw new Error('At least 2 participants are required.');
   }
 
+  const matchSize = type === 'round_robin' ? 2 : options.matchSize === 4 ? 4 : 2;
+
   const normalizedOptions = {
+    matchSize,
     thirdPlaceMatch: options.thirdPlaceMatch ?? true,
     grandFinalsReset: options.grandFinalsReset ?? true,
   };
@@ -115,20 +135,31 @@ export function createTournament({
   let matches = [];
   let meta = {};
 
-  if (type === 'single') {
-    ({ matches, meta } = buildSingleElimination(cleanParticipants, normalizedOptions));
-  } else if (type === 'double') {
-    ({ matches, meta } = buildDoubleElimination(cleanParticipants, normalizedOptions));
-  } else if (type === 'round_robin') {
-    ({ matches, meta } = buildRoundRobin(cleanParticipants));
+  if (matchSize === 4) {
+    if (type === 'single') {
+      ({ matches, meta } = buildPodSingleElimination(cleanParticipants));
+    } else if (type === 'double') {
+      ({ matches, meta } = buildPodDoubleElimination(cleanParticipants));
+    } else {
+      throw new Error(`Unsupported 4-player tournament type: ${type}`);
+    }
   } else {
-    throw new Error(`Unsupported tournament type: ${type}`);
+    if (type === 'single') {
+      ({ matches, meta } = buildSingleElimination(cleanParticipants, normalizedOptions));
+    } else if (type === 'double') {
+      ({ matches, meta } = buildDoubleElimination(cleanParticipants, normalizedOptions));
+    } else if (type === 'round_robin') {
+      ({ matches, meta } = buildRoundRobin(cleanParticipants));
+    } else {
+      throw new Error(`Unsupported tournament type: ${type}`);
+    }
   }
 
   const state = {
     id: `t_${Date.now()}`,
     name: name.trim() || 'Party Cup',
     type,
+    matchSize,
     options: normalizedOptions,
     participants: cleanParticipants,
     matches,
@@ -139,6 +170,8 @@ export function createTournament({
   propagateAll(state);
   return state;
 }
+
+/* ==================== 1v1 BUILDERS ==================== */
 
 function buildSingleElimination(participants, options) {
   const n = participants.length;
@@ -164,13 +197,7 @@ function buildSingleElimination(participants, options) {
       else if (r === rounds - 1 && rounds >= 2) label = 'Semifinals';
       else if (r === rounds - 2 && rounds >= 3) label = 'Quarterfinals';
 
-      const m = makeMatch({
-        id,
-        bracket: 'wb',
-        round: r,
-        index: i,
-        label,
-      });
+      const m = makeMatch({ id, bracket: 'wb', round: r, index: i, label });
 
       if (r === 1) {
         m.a = padded[seedOrder[i * 2]];
@@ -183,7 +210,6 @@ function buildSingleElimination(participants, options) {
     matchGrid.push(roundMatches);
   }
 
-  // Wire nextWin
   for (let r = 0; r < rounds - 1; r++) {
     for (let i = 0; i < matchGrid[r].length; i++) {
       const target = matchGrid[r + 1][Math.floor(i / 2)];
@@ -194,7 +220,6 @@ function buildSingleElimination(participants, options) {
     }
   }
 
-  // Optional 3rd place match when >= 4 participants (rounds >= 2)
   let hasThirdPlace = false;
   if (options.thirdPlaceMatch && rounds >= 2) {
     hasThirdPlace = true;
@@ -213,12 +238,7 @@ function buildSingleElimination(participants, options) {
 
   return {
     matches,
-    meta: {
-      bracketSize: size,
-      wbRounds: rounds,
-      lbRounds: 0,
-      hasThirdPlace,
-    },
+    meta: { bracketSize: size, wbRounds: rounds, lbRounds: 0, hasThirdPlace },
   };
 }
 
@@ -236,7 +256,6 @@ function buildDoubleElimination(participants, options) {
   const matches = [];
   const wbGrid = [];
 
-  // 1. Winners Bracket
   for (let r = 1; r <= k; r++) {
     const count = size / Math.pow(2, r);
     const roundMatches = [];
@@ -246,13 +265,7 @@ function buildDoubleElimination(participants, options) {
       if (r === k) label = 'Winners Final';
       else if (r === k - 1 && k >= 2) label = 'Winners Semis';
 
-      const m = makeMatch({
-        id,
-        bracket: 'wb',
-        round: r,
-        index: i,
-        label,
-      });
+      const m = makeMatch({ id, bracket: 'wb', round: r, index: i, label });
 
       if (r === 1) {
         m.a = padded[seedOrder[i * 2]];
@@ -265,7 +278,6 @@ function buildDoubleElimination(participants, options) {
     wbGrid.push(roundMatches);
   }
 
-  // Wire WB nextWin
   for (let r = 0; r < k - 1; r++) {
     for (let i = 0; i < wbGrid[r].length; i++) {
       const target = wbGrid[r + 1][Math.floor(i / 2)];
@@ -276,15 +288,12 @@ function buildDoubleElimination(participants, options) {
     }
   }
 
-  // 2. Losers Bracket (only exists when k >= 2, i.e., size >= 4)
   const lbGrid = [];
   const lbRoundsCount = k >= 2 ? 2 * (k - 1) : 0;
 
   if (k >= 2) {
     for (let lr = 1; lr <= lbRoundsCount; lr++) {
-      // Number of matches in LB round lr:
-      // lr=1,2 -> size/4; lr=3,4 -> size/8; ...
-      const pairIndex = Math.floor((lr - 1) / 2); // 0,0, 1,1, ...
+      const pairIndex = Math.floor((lr - 1) / 2);
       const count = size / Math.pow(2, pairIndex + 2);
       const roundMatches = [];
       for (let i = 0; i < count; i++) {
@@ -293,30 +302,21 @@ function buildDoubleElimination(participants, options) {
         if (lr === lbRoundsCount) label = 'Losers Final';
         else if (lr === lbRoundsCount - 1 && lbRoundsCount >= 2) label = 'Losers Semis';
 
-        const m = makeMatch({
-          id,
-          bracket: 'lb',
-          round: lr,
-          index: i,
-          label,
-        });
+        const m = makeMatch({ id, bracket: 'lb', round: lr, index: i, label });
         roundMatches.push(m);
         matches.push(m);
       }
       lbGrid.push(roundMatches);
     }
 
-    // Wire LB nextWin
     for (let lr = 0; lr < lbRoundsCount - 1; lr++) {
       const curr = lbGrid[lr];
       const next = lbGrid[lr + 1];
       if (curr.length === next.length) {
-        // Consolidation -> Major drop-down: LB winners go to slot 'a'
         for (let i = 0; i < curr.length; i++) {
           curr[i].nextWin = { matchId: next[i].id, slot: 'a' };
         }
       } else {
-        // Major -> Minor consolidation: pairs merge into next[i/2]
         for (let i = 0; i < curr.length; i++) {
           curr[i].nextWin = {
             matchId: next[Math.floor(i / 2)].id,
@@ -326,7 +326,6 @@ function buildDoubleElimination(participants, options) {
       }
     }
 
-    // Wire WB R1 losers into LB R1
     for (let i = 0; i < wbGrid[0].length; i++) {
       wbGrid[0][i].nextLose = {
         matchId: lbGrid[0][Math.floor(i / 2)].id,
@@ -334,10 +333,8 @@ function buildDoubleElimination(participants, options) {
       };
     }
 
-    // Wire WB R(r) losers (for r = 2..k) into LB major rounds (lr = 2*(r-1))
-    // Reverse/cross order on alternating drop-downs to minimize rematches
     for (let wbIdx = 1; wbIdx < k; wbIdx++) {
-      const lbIdx = 2 * wbIdx - 1; // 1, 3, 5...
+      const lbIdx = 2 * wbIdx - 1;
       const wbRound = wbGrid[wbIdx];
       const lbRound = lbGrid[lbIdx];
       const shouldReverse = wbIdx % 2 === 1;
@@ -351,7 +348,6 @@ function buildDoubleElimination(participants, options) {
     }
   }
 
-  // 3. Grand Finals
   const gf1 = makeMatch({
     id: 'gf_m1',
     bracket: 'gf',
@@ -366,19 +362,19 @@ function buildDoubleElimination(participants, options) {
   if (k >= 2) {
     lbGrid[lbRoundsCount - 1][0].nextWin = { matchId: gf1.id, slot: 'b' };
   } else {
-    // 2-player double elimination: WB R1 loser goes straight to GF slot B
     wbGrid[0][0].nextLose = { matchId: gf1.id, slot: 'b' };
   }
 
   if (options.grandFinalsReset) {
-    const gf2 = makeMatch({
-      id: 'gf_m2',
-      bracket: 'gf',
-      round: 2,
-      index: 0,
-      label: 'Grand Finals Reset',
-    });
-    matches.push(gf2);
+    matches.push(
+      makeMatch({
+        id: 'gf_m2',
+        bracket: 'gf',
+        round: 2,
+        index: 0,
+        label: 'Grand Finals Reset',
+      })
+    );
   }
 
   return {
@@ -403,13 +399,10 @@ function buildRoundRobin(participants) {
   const matchesPerRound = n / 2;
   const matches = [];
 
-  // Circle method (fix index 0, rotate rest)
   const rotating = list.slice(1);
   for (let r = 1; r <= rounds; r++) {
     const roundList = [list[0], ...rotating];
     for (let i = 0; i < matchesPerRound; i++) {
-      const a = roundList[i];
-      const b = roundList[n - 1 - i];
       matches.push(
         makeMatch({
           id: `rr_r${r}_m${i + 1}`,
@@ -417,26 +410,208 @@ function buildRoundRobin(participants) {
           round: r,
           index: i,
           label: `Round ${r}`,
-          a,
-          b,
+          a: roundList[i],
+          b: roundList[n - 1 - i],
         })
       );
     }
-    // Rotate clockwise: move last element to front of rotating
     rotating.unshift(rotating.pop());
+  }
+
+  return { matches, meta: { rounds } };
+}
+
+/* ==================== 4-PLAYER (1v1v1v1) BUILDERS ==================== */
+
+function distributeIntoPodHeats(participants, numHeats) {
+  const heats = Array.from({ length: numHeats }, () => []);
+  participants.forEach((p, idx) => {
+    heats[idx % numHeats].push(p);
+  });
+  for (const h of heats) {
+    while (h.length < 4) h.push(createByeParticipant());
+  }
+  return heats;
+}
+
+function buildPodSingleElimination(participants) {
+  const n = participants.length;
+  const size = Math.max(4, nextPowerOfTwo(n));
+  const rounds = Math.log2(size) - 1; // size=4 -> 1 round, size=8 -> 2 rounds, size=16 -> 3 rounds
+  const r1HeatsCount = size / 4;
+  const r1Slots = distributeIntoPodHeats(participants, r1HeatsCount);
+
+  const matches = [];
+  const grid = [];
+
+  for (let r = 1; r <= rounds; r++) {
+    const count = size / Math.pow(2, r + 1);
+    const roundMatches = [];
+    for (let i = 0; i < count; i++) {
+      const isFinal = r === rounds;
+      let label = `Round ${r} • Heat ${i + 1}`;
+      if (isFinal) label = 'Finals';
+      else if (r === rounds - 1 && rounds >= 2) label = `Semis • Heat ${i + 1}`;
+
+      const m = makePodMatch({
+        id: `wb_r${r}_m${i + 1}`,
+        bracket: 'wb',
+        round: r,
+        index: i,
+        label,
+        slots: r === 1 ? r1Slots[i] : [null, null, null, null],
+        isFinal,
+      });
+      roundMatches.push(m);
+      matches.push(m);
+    }
+    grid.push(roundMatches);
+  }
+
+  for (let r = 0; r < rounds - 1; r++) {
+    for (let i = 0; i < grid[r].length; i++) {
+      const target = grid[r + 1][Math.floor(i / 2)];
+      grid[r][i].nextWin = {
+        matchId: target.id,
+        slots: i % 2 === 0 ? [0, 1] : [2, 3],
+      };
+    }
   }
 
   return {
     matches,
-    meta: {
-      rounds,
-    },
+    meta: { bracketSize: size, wbRounds: rounds, lbRounds: 0 },
   };
 }
 
-/**
- * Returns a Map of matchId -> match for quick lookup.
- */
+function buildPodDoubleElimination(participants) {
+  const n = participants.length;
+  if (n <= 4) {
+    return buildPodSingleElimination(participants);
+  }
+
+  const size = nextPowerOfTwo(n); // >= 8
+  const k = Math.log2(size) - 1; // >= 2
+  const r1HeatsCount = size / 4;
+  const r1Slots = distributeIntoPodHeats(participants, r1HeatsCount);
+
+  const matches = [];
+  const wbGrid = [];
+
+  for (let r = 1; r <= k; r++) {
+    const count = size / Math.pow(2, r + 1);
+    const roundMatches = [];
+    for (let i = 0; i < count; i++) {
+      let label = `Winners R${r} • Heat ${i + 1}`;
+      if (r === k) label = 'Winners Final';
+      else if (r === k - 1 && k >= 2) label = `Winners Semis • Heat ${i + 1}`;
+
+      const m = makePodMatch({
+        id: `wb_r${r}_m${i + 1}`,
+        bracket: 'wb',
+        round: r,
+        index: i,
+        label,
+        slots: r === 1 ? r1Slots[i] : [null, null, null, null],
+      });
+      roundMatches.push(m);
+      matches.push(m);
+    }
+    wbGrid.push(roundMatches);
+  }
+
+  for (let r = 0; r < k - 1; r++) {
+    for (let i = 0; i < wbGrid[r].length; i++) {
+      const target = wbGrid[r + 1][Math.floor(i / 2)];
+      wbGrid[r][i].nextWin = {
+        matchId: target.id,
+        slots: i % 2 === 0 ? [0, 1] : [2, 3],
+      };
+    }
+  }
+
+  const lbRoundsCount = 2 * (k - 1);
+  const lbGrid = [];
+
+  for (let lr = 1; lr <= lbRoundsCount; lr++) {
+    const pairIndex = Math.floor((lr - 1) / 2);
+    const count = size / Math.pow(2, pairIndex + 3);
+    const roundMatches = [];
+    for (let i = 0; i < count; i++) {
+      let label = `Losers R${lr}${count > 1 ? ` • Heat ${i + 1}` : ''}`;
+      if (lr === lbRoundsCount) label = 'Losers Final';
+      const m = makePodMatch({
+        id: `lb_r${lr}_m${i + 1}`,
+        bracket: 'lb',
+        round: lr,
+        index: i,
+        label,
+      });
+      roundMatches.push(m);
+      matches.push(m);
+    }
+    lbGrid.push(roundMatches);
+  }
+
+  for (let lr = 0; lr < lbRoundsCount - 1; lr++) {
+    const curr = lbGrid[lr];
+    const next = lbGrid[lr + 1];
+    if (curr.length === next.length) {
+      for (let i = 0; i < curr.length; i++) {
+        curr[i].nextWin = { matchId: next[i].id, slots: [0, 1] };
+      }
+    } else {
+      for (let i = 0; i < curr.length; i++) {
+        curr[i].nextWin = {
+          matchId: next[Math.floor(i / 2)].id,
+          slots: i % 2 === 0 ? [0, 1] : [2, 3],
+        };
+      }
+    }
+  }
+
+  for (let i = 0; i < wbGrid[0].length; i++) {
+    wbGrid[0][i].nextLose = {
+      matchId: lbGrid[0][Math.floor(i / 2)].id,
+      slots: i % 2 === 0 ? [0, 1] : [2, 3],
+    };
+  }
+
+  for (let wbIdx = 1; wbIdx < k; wbIdx++) {
+    const lbIdx = 2 * wbIdx - 1;
+    const wbRound = wbGrid[wbIdx];
+    const lbRound = lbGrid[lbIdx];
+    const shouldReverse = wbIdx % 2 === 1;
+    for (let i = 0; i < wbRound.length; i++) {
+      const targetIdx = shouldReverse ? lbRound.length - 1 - i : i;
+      wbRound[i].nextLose = {
+        matchId: lbRound[targetIdx].id,
+        slots: [2, 3],
+      };
+    }
+  }
+
+  const gf = makePodMatch({
+    id: 'gf_m1',
+    bracket: 'gf',
+    round: 1,
+    index: 0,
+    label: 'Grand Finals',
+    isFinal: true,
+  });
+  matches.push(gf);
+
+  wbGrid[k - 1][0].nextWin = { matchId: gf.id, slots: [0, 1] };
+  lbGrid[lbRoundsCount - 1][0].nextWin = { matchId: gf.id, slots: [2, 3] };
+
+  return {
+    matches,
+    meta: { bracketSize: size, wbRounds: k, lbRounds: lbRoundsCount },
+  };
+}
+
+/* ==================== PROPAGATION & MUTATIONS ==================== */
+
 export function getMatchMap(state) {
   const map = new Map();
   for (const m of state.matches) {
@@ -445,14 +620,13 @@ export function getMatchMap(state) {
   return map;
 }
 
-/**
- * Recomputes all downstream slots and auto-BYE winners from Round 1 / Round Robin.
- * Preserves manual winners where both participants still match!
- */
 export function propagateAll(state) {
-  const map = getMatchMap(state);
+  if (state.matchSize === 4) {
+    propagatePodAll(state);
+    return;
+  }
 
-  // 1. Clear all non-initial participant slots (anything fed by nextWin/nextLose or GF2)
+  const map = getMatchMap(state);
   const fedTargets = new Set();
   for (const m of state.matches) {
     if (m.nextWin) fedTargets.add(`${m.nextWin.matchId}:${m.nextWin.slot}`);
@@ -469,7 +643,6 @@ export function propagateAll(state) {
     m.autoBye = false;
   }
 
-  // 2. Topological-style pass: iterate until no changes occur
   let changed = true;
   let guard = 0;
   while (changed && guard < 100) {
@@ -477,7 +650,6 @@ export function propagateAll(state) {
     guard++;
 
     for (const m of state.matches) {
-      // Clear manual winner if one of the participants disappeared or is BYE
       if (m.winner && !m.autoBye) {
         if (!m.a || !m.b || isBye(m.a) || isBye(m.b)) {
           m.winner = null;
@@ -485,7 +657,6 @@ export function propagateAll(state) {
         }
       }
 
-      // Auto-resolve BYEs when both slots are populated and at least one is BYE
       if (m.a && m.b) {
         if (isBye(m.a) && isBye(m.b)) {
           if (m.winner !== 'a' || !m.autoBye) {
@@ -508,7 +679,6 @@ export function propagateAll(state) {
         }
       }
 
-      // Propagate winner and loser to next matches
       if (m.winner) {
         const w = getMatchWinner(m);
         const l = getMatchLoser(m);
@@ -530,51 +700,171 @@ export function propagateAll(state) {
       }
     }
 
-    // Handle Grand Finals Reset (gf_m2)
     const gf1 = map.get('gf_m1');
     const gf2 = map.get('gf_m2');
     if (gf1 && gf2) {
-      // Reset is only active if LB Champion (slot 'b') wins GF1
       if (gf1.winner === 'b' && gf1.a && gf1.b) {
         if (gf2.a?.id !== gf1.a.id || gf2.b?.id !== gf1.b.id) {
           gf2.a = gf1.a;
           gf2.b = gf1.b;
           changed = true;
         }
-      } else {
-        if (gf2.a !== null || gf2.b !== null || gf2.winner !== null) {
-          gf2.a = null;
-          gf2.b = null;
-          gf2.winner = null;
+      } else if (gf2.a !== null || gf2.b !== null || gf2.winner !== null) {
+        gf2.a = null;
+        gf2.b = null;
+        gf2.winner = null;
+        changed = true;
+      }
+    }
+  }
+}
+
+function propagatePodAll(state) {
+  const map = getMatchMap(state);
+  const fedTargets = new Set();
+
+  for (const m of state.matches) {
+    if (m.nextWin) {
+      m.nextWin.slots.forEach((s) => fedTargets.add(`${m.nextWin.matchId}:${s}`));
+    }
+    if (m.nextLose) {
+      m.nextLose.slots.forEach((s) => fedTargets.add(`${m.nextLose.matchId}:${s}`));
+    }
+  }
+
+  for (const m of state.matches) {
+    for (let i = 0; i < 4; i++) {
+      if (fedTargets.has(`${m.id}:${i}`)) m.slots[i] = null;
+    }
+    m.autoBye = false;
+  }
+
+  let changed = true;
+  let guard = 0;
+  while (changed && guard < 100) {
+    changed = false;
+    guard++;
+
+    for (const m of state.matches) {
+      const cleaned = m.rankings.filter((idx) => m.slots[idx] && !isBye(m.slots[idx]));
+      if (cleaned.length !== m.rankings.length) {
+        m.rankings = cleaned;
+        changed = true;
+      }
+
+      const allPopulated = m.slots.every((s) => s !== null);
+      if (!allPopulated) continue;
+
+      const realIndices = [0, 1, 2, 3].filter((i) => !isBye(m.slots[i]));
+
+      if (!m.isFinal && realIndices.length <= 2) {
+        if (
+          !m.autoBye ||
+          m.rankings.length !== realIndices.length ||
+          m.rankings.some((v, idx) => v !== realIndices[idx])
+        ) {
+          m.rankings = [...realIndices];
+          m.autoBye = true;
           changed = true;
+        }
+      }
+
+      const requiredToAdvance = m.isFinal
+        ? Math.min(3, realIndices.length)
+        : Math.min(2, realIndices.length);
+
+      if (m.rankings.length >= requiredToAdvance) {
+        const advIndices = m.rankings.slice(0, 2);
+        const dropIndices = [0, 1, 2, 3]
+          .filter((i) => !advIndices.includes(i))
+          .sort((a, b) => (isBye(m.slots[a]) ? 1 : 0) - (isBye(m.slots[b]) ? 1 : 0));
+
+        if (m.nextWin) {
+          const target = map.get(m.nextWin.matchId);
+          if (target) {
+            const w0 = advIndices[0] !== undefined ? m.slots[advIndices[0]] : createByeParticipant();
+            const w1 = advIndices[1] !== undefined ? m.slots[advIndices[1]] : createByeParticipant();
+            if (target.slots[m.nextWin.slots[0]]?.id !== w0?.id) {
+              target.slots[m.nextWin.slots[0]] = w0;
+              changed = true;
+            }
+            if (target.slots[m.nextWin.slots[1]]?.id !== w1?.id) {
+              target.slots[m.nextWin.slots[1]] = w1;
+              changed = true;
+            }
+          }
+        }
+
+        if (m.nextLose) {
+          const target = map.get(m.nextLose.matchId);
+          if (target) {
+            const l0 = dropIndices[0] !== undefined ? m.slots[dropIndices[0]] : createByeParticipant();
+            const l1 = dropIndices[1] !== undefined ? m.slots[dropIndices[1]] : createByeParticipant();
+            if (target.slots[m.nextLose.slots[0]]?.id !== l0?.id) {
+              target.slots[m.nextLose.slots[0]] = l0;
+              changed = true;
+            }
+            if (target.slots[m.nextLose.slots[1]]?.id !== l1?.id) {
+              target.slots[m.nextLose.slots[1]] = l1;
+              changed = true;
+            }
+          }
         }
       }
     }
   }
 }
 
-/**
- * Sets or clears the winner of a match and re-propagates the bracket.
- * @param {object} state
- * @param {string} matchId
- * @param {'a' | 'b' | null} winnerSlot
- */
 export function setMatchWinner(state, matchId, winnerSlot) {
+  if (state.matchSize === 4) {
+    return togglePodSlotRank(state, matchId, Number(winnerSlot));
+  }
+
   const map = getMatchMap(state);
   const match = map.get(matchId);
   if (!match) return false;
   if (match.autoBye) return false;
   if (!match.a || !match.b || isBye(match.a) || isBye(match.b)) return false;
 
-  // Toggle off if clicking the already-selected winner
   const nextWinner = match.winner === winnerSlot ? null : winnerSlot;
 
-  // If changing an existing winner, clear downstream manual winners that might have been affected
   if (match.winner && match.winner !== nextWinner) {
     clearDownstreamManualWinners(state, match);
   }
 
   match.winner = nextWinner;
+  propagateAll(state);
+  return true;
+}
+
+export function togglePodSlotRank(state, matchId, slotIndex) {
+  const map = getMatchMap(state);
+  const match = map.get(matchId);
+  if (!match || match.autoBye) return false;
+  if (!match.slots.every((s) => s !== null)) return false;
+  const p = match.slots[slotIndex];
+  if (!p || isBye(p)) return false;
+
+  const realCount = match.slots.filter((s) => !isBye(s)).length;
+  const maxRanks = match.isFinal ? Math.min(3, realCount) : Math.min(2, realCount);
+
+  const existingPos = match.rankings.indexOf(slotIndex);
+  if (existingPos !== -1) {
+    // Clicking an already-ranked player removes them and any lower ranks
+    match.rankings = match.rankings.slice(0, existingPos);
+    clearDownstreamManualWinners(state, match);
+    propagateAll(state);
+    return true;
+  }
+
+  if (match.rankings.length >= maxRanks) {
+    return false;
+  }
+
+  match.rankings.push(slotIndex);
+  if (match.rankings.length === maxRanks) {
+    clearDownstreamManualWinners(state, match);
+  }
   propagateAll(state);
   return true;
 }
@@ -595,7 +885,11 @@ function clearDownstreamManualWinners(state, startMatch) {
     const m = map.get(id);
     if (!m) continue;
     if (!m.autoBye) {
-      m.winner = null;
+      if (state.matchSize === 4) {
+        m.rankings = [];
+      } else {
+        m.winner = null;
+      }
     }
     if (m.nextWin) queue.push(m.nextWin.matchId);
     if (m.nextLose) queue.push(m.nextLose.matchId);
@@ -603,48 +897,55 @@ function clearDownstreamManualWinners(state, startMatch) {
   }
 }
 
-/**
- * Checks whether a slot in a match can be swapped with another slot.
- * In Elimination, any Round 1 WB slot can be swapped if the match hasn't been manually played.
- * In Round Robin, any slot in an unplayed match can be swapped (or we swap participants globally).
- */
 export function canSwapSlot(state, matchId) {
   const map = getMatchMap(state);
   const m = map.get(matchId);
   if (!m) return false;
+  if (state.matchSize === 4) {
+    return m.bracket === 'wb' && m.round === 1 && (m.rankings.length === 0 || m.autoBye);
+  }
   if (state.type === 'round_robin') {
     return !m.winner || m.autoBye;
   }
   return m.bracket === 'wb' && m.round === 1 && (!m.winner || m.autoBye);
 }
 
-/**
- * Swaps two participant slots in Round 1 (or unplayed Round Robin matches)
- * and re-propagates BYEs and downstream slots.
- */
 export function swapSlots(state, matchId1, slot1, matchId2, slot2) {
-  if (matchId1 === matchId2 && slot1 === slot2) return false;
+  if (matchId1 === matchId2 && String(slot1) === String(slot2)) return false;
   if (!canSwapSlot(state, matchId1) || !canSwapSlot(state, matchId2)) return false;
 
   const map = getMatchMap(state);
   const m1 = map.get(matchId1);
   const m2 = map.get(matchId2);
 
-  const temp = m1[slot1];
-  m1[slot1] = m2[slot2];
-  m2[slot2] = temp;
-
-  // Reset autoBye flags on both so propagateAll recomputes cleanly
-  if (m1.autoBye) {
-    m1.winner = null;
-    m1.autoBye = false;
+  if (state.matchSize === 4) {
+    const i1 = Number(slot1);
+    const i2 = Number(slot2);
+    const temp = m1.slots[i1];
+    m1.slots[i1] = m2.slots[i2];
+    m2.slots[i2] = temp;
+    if (m1.autoBye) {
+      m1.rankings = [];
+      m1.autoBye = false;
+    }
+    if (m2.autoBye) {
+      m2.rankings = [];
+      m2.autoBye = false;
+    }
+  } else {
+    const temp = m1[slot1];
+    m1[slot1] = m2[slot2];
+    m2[slot2] = temp;
+    if (m1.autoBye) {
+      m1.winner = null;
+      m1.autoBye = false;
+    }
+    if (m2.autoBye) {
+      m2.winner = null;
+      m2.autoBye = false;
+    }
   }
-  if (m2.autoBye) {
-    m2.winner = null;
-    m2.autoBye = false;
-  }
 
-  // Clear downstream manual winners if any existed from previous BYE propagation
   clearDownstreamManualWinners(state, m1);
   clearDownstreamManualWinners(state, m2);
 
@@ -652,24 +953,14 @@ export function swapSlots(state, matchId1, slot1, matchId2, slot2) {
   return true;
 }
 
-/**
- * Computes Round Robin standings.
- */
 export function getRoundRobinStandings(state) {
   const stats = new Map();
   for (const p of state.participants) {
-    stats.set(p.id, {
-      participant: p,
-      played: 0,
-      wins: 0,
-      losses: 0,
-    });
+    stats.set(p.id, { participant: p, played: 0, wins: 0, losses: 0 });
   }
 
   for (const m of state.matches) {
-    if (!m.a || !m.b || isBye(m.a) || isBye(m.b)) continue;
-    if (!m.winner) continue;
-
+    if (!m.a || !m.b || isBye(m.a) || isBye(m.b) || !m.winner) continue;
     const w = getMatchWinner(m);
     const l = getMatchLoser(m);
     if (w && stats.has(w.id)) {
@@ -682,7 +973,6 @@ export function getRoundRobinStandings(state) {
     }
   }
 
-  // Head-to-head lookup for tie-breaking
   const h2h = new Map();
   for (const m of state.matches) {
     if (!m.winner || isBye(m.a) || isBye(m.b)) continue;
@@ -703,11 +993,28 @@ export function getRoundRobinStandings(state) {
   return rows.map((row, idx) => ({ ...row, rank: idx + 1 }));
 }
 
-/**
- * Returns { first, second, third, isComplete } for the current tournament state.
- */
 export function getPodium(state) {
   const map = getMatchMap(state);
+
+  if (state.matchSize === 4) {
+    const finalMatch =
+      state.type === 'double' && state.participants.length > 4
+        ? map.get('gf_m1')
+        : map.get(`wb_r${state.meta.wbRounds}_m1`);
+
+    if (!finalMatch) return { first: null, second: null, third: null, isComplete: false };
+
+    const r = finalMatch.rankings;
+    const first = r[0] !== undefined ? finalMatch.slots[r[0]] : null;
+    const second = r[1] !== undefined ? finalMatch.slots[r[1]] : null;
+    const third = r[2] !== undefined ? finalMatch.slots[r[2]] : null;
+
+    const realCount = finalMatch.slots.filter((s) => s && !isBye(s)).length;
+    const needed = Math.min(3, realCount);
+    const isComplete = Boolean(first && second && (needed < 3 || third));
+
+    return { first, second, third, isComplete };
+  }
 
   if (state.type === 'single') {
     const finalMatch = map.get(`wb_r${state.meta.wbRounds}_m1`);
@@ -755,12 +1062,7 @@ export function getPodium(state) {
       }
     }
 
-    return {
-      first,
-      second,
-      third,
-      isComplete: Boolean(first && second),
-    };
+    return { first, second, third, isComplete: Boolean(first && second) };
   }
 
   if (state.type === 'round_robin') {

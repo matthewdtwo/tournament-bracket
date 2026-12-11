@@ -32,6 +32,7 @@ function defaultState() {
       type: 'single', // 'single' | 'double' | 'round_robin'
       participants: [],
       options: {
+        matchSize: 2, // 2 (1v1) | 4 (1v1v1v1)
         thirdPlaceMatch: true,
         grandFinalsReset: true,
       },
@@ -198,7 +199,33 @@ function renderSetupView(container) {
         </div>
 
         ${
-          type === 'single'
+          type !== 'round_robin'
+            ? `
+          <div style="margin-top: 14px;">
+            <span class="field-label">Players per Match</span>
+            <div class="segmented-row">
+              <button
+                type="button"
+                class="segment-btn ${(options.matchSize || 2) === 2 ? 'selected' : ''}"
+                data-match-size="2"
+              >
+                ⚔️ 1v1 (2 Players)
+              </button>
+              <button
+                type="button"
+                class="segment-btn ${options.matchSize === 4 ? 'selected' : ''}"
+                data-match-size="4"
+              >
+                🏎️ 1v1v1v1 (4 Players)
+              </button>
+            </div>
+          </div>
+        `
+            : ''
+        }
+
+        ${
+          type === 'single' && (options.matchSize || 2) === 2
             ? `
           <label class="toggle-row">
             <span>Include 3rd Place Match (4+ players)</span>
@@ -209,7 +236,7 @@ function renderSetupView(container) {
         }
 
         ${
-          type === 'double'
+          type === 'double' && (options.matchSize || 2) === 2
             ? `
           <label class="toggle-row">
             <span>Grand Finals Reset (if Losers champ wins GF1)</span>
@@ -335,6 +362,14 @@ function renderSetupView(container) {
   container.querySelectorAll('[data-format]').forEach((btn) => {
     btn.addEventListener('click', () => {
       appState.setup.type = btn.dataset.format;
+      saveState();
+      render();
+    });
+  });
+
+  container.querySelectorAll('[data-match-size]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      appState.setup.options.matchSize = Number(btn.dataset.matchSize);
       saveState();
       render();
     });
@@ -557,11 +592,14 @@ function renderBracketView(container) {
 
 function renderPodiumBanner(t, podium, formatLabel) {
   const showThird =
-    t.type === 'double'
+    t.matchSize === 4
+      ? t.participants.length >= 3
+      : t.type === 'double'
       ? t.participants.length >= 3
       : t.type === 'single'
       ? t.meta.hasThirdPlace
       : t.participants.length >= 3;
+  const modeTag = t.matchSize === 4 ? ' • 1v1v1v1' : '';
 
   return `
     <section class="podium-banner">
@@ -570,7 +608,7 @@ function renderPodiumBanner(t, podium, formatLabel) {
           <span>${podium.isComplete ? '🎉' : '🏆'}</span>
           <span>${escapeHtml(t.name)}</span>
         </h2>
-        <span class="pill" style="cursor:default;">${formatLabel} • ${t.participants.length} Players</span>
+        <span class="pill" style="cursor:default;">${formatLabel}${modeTag} • ${t.participants.length} Players</span>
       </div>
       <div class="podium-grid">
         <div class="podium-place first">
@@ -773,6 +811,9 @@ function renderRoundRobinBody(t) {
 }
 
 function renderMatchCard(t, m) {
+  if (t.matchSize === 4) {
+    return renderPodMatchCard(t, m);
+  }
   const isFinal = m.bracket === 'gf' || (t.type === 'single' && m.bracket === 'wb' && m.round === t.meta.wbRounds);
   const swappable = appState.ui.swapMode && canSwapSlot(t, m.id);
   const hasBye = isBye(m.a) || isBye(m.b);
@@ -786,6 +827,81 @@ function renderMatchCard(t, m) {
       ${renderSlotButton(m, 'a', swappable)}
       ${renderSlotButton(m, 'b', swappable)}
     </div>
+  `;
+}
+
+function renderPodMatchCard(t, m) {
+  const swappable = appState.ui.swapMode && canSwapSlot(t, m.id);
+  const realCount = m.slots.filter((s) => s && !isBye(s)).length;
+  const needed = m.isFinal ? Math.min(3, realCount) : Math.min(2, realCount);
+  const allPopulated = m.slots.every((s) => s !== null);
+  const isDone = allPopulated && m.rankings.length >= needed;
+  const statusText = m.autoBye
+    ? 'AUTO BYE'
+    : isDone
+    ? 'FINAL'
+    : m.isFinal
+    ? `TAP 1ST–${needed === 3 ? '3RD' : '2ND'}`
+    : 'TAP TOP 2';
+
+  return `
+    <div class="match-card ${m.autoBye ? 'is-bye' : ''} ${m.isFinal ? 'is-final' : ''}">
+      <div class="match-meta">
+        <span>${escapeHtml(m.label)}</span>
+        <span>${statusText}</span>
+      </div>
+      ${m.slots.map((_, idx) => renderPodSlotButton(m, idx, swappable, isDone, allPopulated)).join('')}
+    </div>
+  `;
+}
+
+function renderPodSlotButton(m, idx, swappable, isDone, allPopulated) {
+  const p = m.slots[idx];
+  const rankPos = m.rankings.indexOf(idx); // 0 -> 1st, 1 -> 2nd, 2 -> 3rd, -1 -> unranked
+  const isAdvancing = rankPos === 0 || rankPos === 1;
+  const isDropped = isDone && rankPos === -1;
+  const isSelected =
+    appState.ui.swapSelected &&
+    appState.ui.swapSelected.matchId === m.id &&
+    String(appState.ui.swapSelected.slot) === String(idx);
+
+  const playable = !appState.ui.swapMode && !m.autoBye && allPopulated && p && !isBye(p);
+  const disabled = !playable && !swappable;
+
+  const classes = [
+    'slot-btn',
+    isAdvancing ? 'winner' : '',
+    isDropped ? 'loser' : '',
+    swappable ? 'swappable' : '',
+    isSelected ? 'swap-selected' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  const seedText = p && !isBye(p) && p.seed ? `#${p.seed}` : '';
+  const nameText = p ? (isBye(p) ? 'BYE' : escapeHtml(p.name)) : 'TBD';
+
+  const rankLabels = ['🥇 1ST', '🥈 2ND', '🥉 3RD'];
+  const badgeHtml = swappable
+    ? `<span class="slot-badge" style="color:var(--cyan);">${isSelected ? 'SELECTED' : '⇄'}</span>`
+    : rankPos !== -1
+    ? `<span class="rank-pill r${rankPos + 1}">${rankLabels[rankPos]}</span>`
+    : '';
+
+  return `
+    <button
+      type="button"
+      class="${classes}"
+      data-match-id="${m.id}"
+      data-slot="${idx}"
+      ${disabled ? 'disabled' : ''}
+    >
+      <span class="slot-left">
+        <span class="slot-seed">${seedText}</span>
+        <span class="slot-name ${!p || isBye(p) ? 'tbd' : ''}">${nameText}</span>
+      </span>
+      ${badgeHtml}
+    </button>
   `;
 }
 
@@ -867,7 +983,10 @@ function bindBracketEvents() {
     if (!confirm('Reset all match results? Your participants and matchups will be kept.')) return;
     const t = appState.tournament;
     for (const m of t.matches) {
-      if (!m.autoBye) m.winner = null;
+      if (!m.autoBye) {
+        if (t.matchSize === 4) m.rankings = [];
+        else m.winner = null;
+      }
     }
     propagateAll(t);
     appState.ui.swapMode = false;

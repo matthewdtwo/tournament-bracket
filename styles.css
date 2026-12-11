@@ -756,3 +756,56 @@ textarea.input {
   padding: 20px 12px;
   font-size: 0.88rem;
 }
+
+/* Match Size Segmented Control & 4-Player Rank Badges */
+.segmented-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.segment-btn {
+  min-height: 46px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border: 2px solid transparent;
+  font-weight: 700;
+  font-size: 0.88rem;
+  text-align: center;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.segment-btn:hover {
+  background: var(--surface-hover);
+}
+
+.segment-btn.selected {
+  border-color: var(--cyan);
+  background: rgba(34, 211, 238, 0.12);
+  color: #cffafe;
+}
+
+.rank-pill {
+  font-size: 0.75rem;
+  font-weight: 800;
+  padding: 3px 8px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.rank-pill.r1 {
+  background: rgba(251, 191, 36, 0.2);
+  color: var(--gold);
+}
+
+.rank-pill.r2 {
+  background: rgba(203, 213, 225, 0.2);
+  color: var(--silver);
+}
+
+.rank-pill.r3 {
+  background: rgba(249, 115, 22, 0.22);
+  color: var(--bronze);
+}
