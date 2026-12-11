@@ -22,7 +22,7 @@ const appState = loadState();
 function defaultState() {
   return {
     view: 'setup', // 'setup' | 'tournament'
-    tab: 'lineup', // 'lineup' | 'play' | 'tree' | 'standings'
+    tab: 'tree', // 'tree' | 'play' | 'lineup' | 'standings'
     setup: {
       name: 'Mario Kart Cup',
       type: 'grand_prix', // 'grand_prix' | 'single' | 'double' | 'round_robin'
@@ -168,12 +168,12 @@ function render() {
     renderSetupView(main);
   } else if (appState.tab === 'play') {
     renderPlayTab(main);
-  } else if (appState.tab === 'tree') {
-    renderTreeTab(main);
+  } else if (appState.tab === 'lineup') {
+    renderLineupTab(main);
   } else if (appState.tab === 'standings') {
     renderStandingsTab(main);
   } else {
-    renderLineupTab(main);
+    renderTreeTab(main);
   }
 }
 
@@ -192,20 +192,24 @@ function renderHeader(inTournament) {
     </button>
   `;
 
-  if (inTournament) {
-    const hasUndo = Boolean(appState.ui.lastResetSnapshot);
-    const resetOrUndoBtnHtml = hasUndo
-      ? `<button type="button" class="btn btn-cyan btn-sm btn-undo" id="btn-header-undo">↩ Undo</button>`
-      : `<button type="button" class="btn btn-secondary btn-sm" id="btn-header-reset">↺ Reset</button>`;
+  const hasUndo = Boolean(appState.ui.lastResetSnapshot);
+  const canReset =
+    inTournament ||
+    appState.setup.rawNames.trim().length > 0 ||
+    Boolean(appState.tournament);
+  const resetOrUndoBtnHtml = hasUndo
+    ? `<button type="button" class="btn btn-cyan btn-sm btn-undo" id="btn-header-undo">↩ Undo</button>`
+    : canReset
+    ? `<button type="button" class="btn btn-secondary btn-sm" id="btn-header-reset">↺ Reset</button>`
+    : '';
 
+  if (inTournament) {
     actions.innerHTML = `
       ${themeBtnHtml}
       ${resetOrUndoBtnHtml}
       <button type="button" class="btn btn-secondary btn-sm" id="btn-back-setup">⚙️ Setup</button>
     `;
 
-    document.getElementById('btn-header-reset')?.addEventListener('click', resetCurrentGame);
-    document.getElementById('btn-header-undo')?.addEventListener('click', undoLastReset);
     document.getElementById('btn-back-setup').addEventListener('click', () => {
       appState.view = 'setup';
       appState.ui.swapSelected = null;
@@ -215,6 +219,7 @@ function renderHeader(inTournament) {
   } else if (appState.tournament) {
     actions.innerHTML = `
       ${themeBtnHtml}
+      ${resetOrUndoBtnHtml}
       <button type="button" class="btn btn-cyan btn-sm" id="btn-resume-tournament">Resume →</button>
     `;
     document.getElementById('btn-resume-tournament').addEventListener('click', () => {
@@ -223,8 +228,14 @@ function renderHeader(inTournament) {
       render();
     });
   } else {
-    actions.innerHTML = themeBtnHtml;
+    actions.innerHTML = `
+      ${themeBtnHtml}
+      ${resetOrUndoBtnHtml}
+    `;
   }
+
+  document.getElementById('btn-header-reset')?.addEventListener('click', resetCurrentGame);
+  document.getElementById('btn-header-undo')?.addEventListener('click', undoLastReset);
 
   document.getElementById('btn-theme-toggle')?.addEventListener('click', () => {
     appState.ui.theme = appState.ui.theme === 'light' ? 'dark' : 'light';
@@ -235,42 +246,53 @@ function renderHeader(inTournament) {
 }
 
 function resetCurrentGame() {
-  const t = appState.tournament;
-  if (!t) return;
-
+  const base = defaultState();
   appState.ui.lastResetSnapshot = {
-    tournament: JSON.parse(JSON.stringify(t)),
+    view: appState.view,
+    tab: appState.tab,
+    setup: JSON.parse(JSON.stringify(appState.setup)),
+    tournament: appState.tournament ? JSON.parse(JSON.stringify(appState.tournament)) : null,
     activeMatchId: appState.ui.activeMatchId,
     showPodium: appState.ui.showPodium,
-    tab: appState.tab,
+    bracketFilter: appState.ui.bracketFilter,
   };
 
-  for (const m of t.matches) {
-    if (!m.autoBye) {
-      if (t.matchSize === 4) m.rankings = [];
-      else m.winner = null;
-    }
-  }
-  propagateAll(t);
-  const ordered = getOrderedPlayableMatches(t);
-  const firstReady =
-    ordered.find((m) => isMatchPlayable(t, m) && !isMatchComplete(t, m)) || ordered[0];
-  appState.ui.activeMatchId = firstReady?.id || null;
+  appState.tournament = null;
+  appState.view = 'setup';
+  appState.tab = 'tree';
+  appState.setup = base.setup;
+  appState.ui.activeMatchId = null;
   appState.ui.showPodium = false;
   appState.ui.swapSelected = null;
+  appState.ui.bracketFilter = 'all';
+
   saveState();
-  showToast('Game reset — tap ↩ Undo to restore');
+  showToast('Everything reset — tap ↩ Undo to restore');
   render();
 }
 
 function undoLastReset() {
   const snap = appState.ui.lastResetSnapshot;
-  if (!snap || !snap.tournament) return;
+  if (!snap) return;
 
-  appState.tournament = snap.tournament;
-  appState.ui.activeMatchId = snap.activeMatchId;
+  const base = defaultState();
+  const rawNames = typeof snap.setup?.rawNames === 'string' ? snap.setup.rawNames : '';
+  appState.view = snap.view || 'setup';
+  appState.tab = snap.tab || 'tree';
+  appState.setup = {
+    ...base.setup,
+    ...(snap.setup || {}),
+    rawNames,
+    participants: parseNames(rawNames),
+    options: {
+      ...base.setup.options,
+      ...(snap.setup?.options || {}),
+    },
+  };
+  appState.tournament = snap.tournament || null;
+  appState.ui.activeMatchId = snap.activeMatchId || null;
   appState.ui.showPodium = Boolean(snap.showPodium);
-  appState.tab = snap.tab || 'play';
+  appState.ui.bracketFilter = snap.bracketFilter || 'all';
   appState.ui.lastResetSnapshot = null;
   appState.ui.swapSelected = null;
   saveState();
@@ -285,9 +307,9 @@ function renderBottomNav(inTournament) {
     return;
   }
   const tabs = [
-    { id: 'lineup', icon: '📋', label: 'Lineup' },
-    { id: 'play', icon: '🎮', label: 'Play' },
     { id: 'tree', icon: '🌿', label: 'Tree' },
+    { id: 'play', icon: '🎮', label: 'Play' },
+    { id: 'lineup', icon: '📋', label: 'Lineup' },
     { id: 'standings', icon: '🏆', label: 'Standings' },
   ];
 
@@ -466,13 +488,20 @@ function renderSetupView(container) {
   const genBtn = document.getElementById('btn-generate');
 
   textarea.addEventListener('input', (e) => {
+    const prevHasNames = appState.setup.rawNames.trim().length > 0;
+    const hadUndo = Boolean(appState.ui.lastResetSnapshot);
     appState.setup.rawNames = e.target.value;
     appState.setup.participants = parseNames(e.target.value);
+    if (hadUndo) appState.ui.lastResetSnapshot = null;
     const n = appState.setup.participants.length;
     countPill.textContent = String(n);
     genBtn.textContent = `Build Lineup (${n} Players) →`;
     genBtn.disabled = n < 2;
     saveState();
+    const nowHasNames = e.target.value.trim().length > 0;
+    if (hadUndo || prevHasNames !== nowHasNames) {
+      renderHeader(false);
+    }
   });
 
   document.getElementById('btn-shuffle-names').addEventListener('click', () => {
@@ -485,19 +514,23 @@ function renderSetupView(container) {
     const nextRaw = list.join('\n');
     appState.setup.rawNames = nextRaw;
     appState.setup.participants = parseNames(nextRaw);
+    appState.ui.lastResetSnapshot = null;
     textarea.value = nextRaw;
     saveState();
+    renderHeader(false);
     showToast('Shuffled player order');
   });
 
   document.getElementById('btn-clear-names').addEventListener('click', () => {
     appState.setup.rawNames = '';
     appState.setup.participants = [];
+    appState.ui.lastResetSnapshot = null;
     textarea.value = '';
     countPill.textContent = '0';
     genBtn.textContent = 'Build Lineup (0 Players) →';
     genBtn.disabled = true;
     saveState();
+    renderHeader(false);
     textarea.focus();
   });
 
@@ -558,7 +591,7 @@ function startTournamentWithParticipants(participants) {
 
   appState.tournament = t;
   appState.view = 'tournament';
-  appState.tab = 'lineup';
+  appState.tab = 'tree';
   appState.ui.activeMatchId = firstReady?.id || null;
   appState.ui.showPodium = false;
   appState.ui.swapSelected = null;
@@ -1225,7 +1258,21 @@ function playAgainWithSamePlayers() {
 
 function renderTreeTab(container) {
   const t = appState.tournament;
+  const podium = getPodium(t);
   let treeHtml = '';
+
+  const podiumBannerHtml = podium.isComplete
+    ? `
+      <div class="tree-complete-banner">
+        <div class="tree-complete-summary">
+          <span>🥇 ${podium.first ? escapeHtml(podium.first.name) : 'TBD'}</span>
+          <span>🥈 ${podium.second ? escapeHtml(podium.second.name) : 'TBD'}</span>
+          ${podium.third ? `<span>🥉 ${escapeHtml(podium.third.name)}</span>` : ''}
+        </div>
+        <button type="button" class="btn btn-primary btn-sm" id="btn-tree-podium">🏆 View Podium</button>
+      </div>
+    `
+    : '';
 
   if (t.type === 'grand_prix') {
     const gpMatches = t.matches.filter((m) => m.bracket === 'gp');
@@ -1233,11 +1280,24 @@ function renderTreeTab(container) {
     const byRound = groupMatchesByRound(gpMatches);
     const rounds = Array.from(byRound.keys()).sort((a, b) => a - b);
 
+    const jumpBarHtml = `
+      <div class="tree-jump-bar">
+        ${rounds
+          .map(
+            (r) =>
+              `<button type="button" class="pill" data-jump-col="gp_r${r}">Round ${r}</button>`
+          )
+          .join('')}
+        ${gf ? `<button type="button" class="pill" data-jump-col="gp_gf">👑 Final</button>` : ''}
+      </div>
+    `;
+
     treeHtml = `
-      <section class="panel" style="padding:12px;">
+      ${jumpBarHtml}
+      <section class="panel tree-panel">
         <div class="section-bar" style="margin-bottom:8px;">
-          <span class="label-row">Grand Prix Tree</span>
-          <span style="font-size:0.74rem;color:var(--text-muted);font-weight:700;">Tap any ready race to score</span>
+          <span class="label-row">Grand Prix</span>
+          <span style="font-size:0.74rem;color:var(--text-muted);font-weight:700;">Tap names to score</span>
         </div>
         <div class="bracket-scroll">
           <div class="bracket-columns" style="gap:18px;">
@@ -1245,10 +1305,16 @@ function renderTreeTab(container) {
               .map((r) => {
                 const rMatches = byRound.get(r);
                 const sitOuts = getGrandPrixRoundSitOuts(t, r);
-                const hdr = sitOuts.length > 0 ? `Round ${r} (Out: ${sitOuts.join(', ')})` : `Round ${r}`;
                 return `
-                  <div class="round-col">
-                    <div class="round-header">${escapeHtml(hdr)}</div>
+                  <div class="round-col" data-col-id="gp_r${r}">
+                    <div class="round-header">
+                      Round ${r}
+                      ${
+                        sitOuts.length > 0
+                          ? `<span class="round-sub">Out: ${escapeHtml(sitOuts.join(', '))}</span>`
+                          : ''
+                      }
+                    </div>
                     <div class="round-matches">
                       ${rMatches
                         .map((m) => `<div class="tree-node">${renderTreeCard(t, m)}</div>`)
@@ -1262,8 +1328,8 @@ function renderTreeTab(container) {
               gf
                 ? `
               <div class="gp-flow-arrow" aria-hidden="true">→</div>
-              <div class="round-col">
-                <div class="round-header">👑 Grand Final</div>
+              <div class="round-col" data-col-id="gp_gf">
+                <div class="round-header">👑 Grand Final<span class="round-sub">Top 4</span></div>
                 <div class="round-matches">
                   <div class="tree-node">${renderTreeCard(t, gf)}</div>
                 </div>
@@ -1277,7 +1343,11 @@ function renderTreeTab(container) {
     `;
   } else if (t.type === 'round_robin') {
     const rrMatches = t.matches.filter((m) => m.bracket === 'rr' && !isBye(m.a) && !isBye(m.b));
-    treeHtml = renderTreeSection('Round Robin Schedule', rrMatches, t, { connectRounds: false });
+    treeHtml = renderTreeSection('Round Robin Schedule', rrMatches, t, {
+      connectRounds: false,
+      colPrefix: 'rr',
+      showJumpBar: true,
+    });
   } else {
     const filter = appState.ui.bracketFilter;
     const filterHtml =
@@ -1301,22 +1371,50 @@ function renderTreeTab(container) {
     if (filter === 'all' || filter === 'wb') {
       sections += renderTreeSection(t.type === 'double' ? 'Winners Bracket' : 'Bracket', wb, t, {
         connectRounds: true,
+        colPrefix: 'wb',
+        showJumpBar: t.type === 'single' || filter === 'wb',
       });
     }
     if (third.length > 0 && (filter === 'all' || filter === 'wb')) {
-      sections += renderTreeSection('3rd Place Match', third, t, { connectRounds: false });
+      sections += renderTreeSection('3rd Place Match', third, t, {
+        connectRounds: false,
+        colPrefix: 'third',
+      });
     }
     if (lb.length > 0 && (filter === 'all' || filter === 'lb')) {
-      sections += renderTreeSection('Losers Bracket', lb, t, { connectRounds: true });
+      sections += renderTreeSection('Losers Bracket', lb, t, {
+        connectRounds: true,
+        colPrefix: 'lb',
+        showJumpBar: filter === 'lb',
+      });
     }
     if (gf.length > 0 && (filter === 'all' || filter === 'gf')) {
-      sections += renderTreeSection('Grand Finals', gf, t, { connectRounds: gf.length > 1 });
+      sections += renderTreeSection('Grand Finals', gf, t, {
+        connectRounds: gf.length > 1,
+        colPrefix: 'gf',
+      });
     }
 
     treeHtml = `${filterHtml}${sections}`;
   }
 
-  container.innerHTML = `<div class="standings-stack">${treeHtml}</div>`;
+  container.innerHTML = `<div class="standings-stack">${podiumBannerHtml}${treeHtml}</div>`;
+
+  document.getElementById('btn-tree-podium')?.addEventListener('click', () => {
+    appState.tab = 'play';
+    appState.ui.showPodium = true;
+    saveState();
+    render();
+  });
+
+  container.querySelectorAll('[data-jump-col]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const col = container.querySelector(`[data-col-id="${btn.dataset.jumpCol}"]`);
+      if (col) {
+        col.scrollIntoView({ behavior: 'smooth', inline: 'start', block: 'nearest' });
+      }
+    });
+  });
 
   container.querySelectorAll('[data-b-filter]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -1326,13 +1424,32 @@ function renderTreeTab(container) {
     });
   });
 
-  container.querySelectorAll('[data-tree-match]').forEach((btn) => {
+  container.querySelectorAll('[data-tree-focus]').forEach((btn) => {
     btn.addEventListener('click', () => {
       appState.tab = 'play';
-      appState.ui.activeMatchId = btn.dataset.treeMatch;
+      appState.ui.activeMatchId = btn.dataset.treeFocus;
       appState.ui.showPodium = false;
       saveState();
       render();
+    });
+  });
+
+  container.querySelectorAll('[data-tree-score-match]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const matchId = btn.dataset.treeScoreMatch;
+      const slot = btn.dataset.treeScoreSlot;
+      const scrollPositions = Array.from(container.querySelectorAll('.bracket-scroll')).map(
+        (el) => el.scrollLeft
+      );
+      if (setMatchWinner(t, matchId, slot)) {
+        appState.ui.lastResetSnapshot = null;
+        saveState();
+        render();
+        const restoredScrollers = document.querySelectorAll('#main-content .bracket-scroll');
+        scrollPositions.forEach((left, i) => {
+          if (restoredScrollers[i]) restoredScrollers[i].scrollLeft = left;
+        });
+      }
     });
   });
 }
@@ -1649,15 +1766,39 @@ function getEliminationStandings(t, podium) {
   return rows;
 }
 
-function renderTreeSection(title, matches, t, { connectRounds = false } = {}) {
+function renderTreeSection(
+  title,
+  matches,
+  t,
+  { connectRounds = false, colPrefix = 'col', showJumpBar = false } = {}
+) {
   const byRound = groupMatchesByRound(matches);
   const rounds = Array.from(byRound.keys()).sort((a, b) => a - b);
 
+  const jumpBarHtml =
+    showJumpBar && rounds.length >= 2
+      ? `
+      <div class="tree-jump-bar" style="margin-bottom:8px;">
+        ${rounds
+          .map((r) => {
+            const rMatches = byRound.get(r);
+            const shortLabel = colPrefix === 'rr' ? `R${r}` : rMatches[0]?.label || `R${r}`;
+            return `<button type="button" class="pill" data-jump-col="${colPrefix}_r${r}">${escapeHtml(
+              shortLabel
+            )}</button>`;
+          })
+          .join('')}
+      </div>
+    `
+      : '';
+
   return `
-    <section class="panel" style="padding:12px;">
+    <section class="panel tree-panel">
       <div class="section-bar" style="margin-bottom:8px;">
         <span class="label-row">${escapeHtml(title)}</span>
+        <span style="font-size:0.74rem;color:var(--text-muted);font-weight:700;">Tap names to score</span>
       </div>
+      ${jumpBarHtml}
       <div class="bracket-scroll">
         <div class="bracket-columns">
           ${rounds
@@ -1667,7 +1808,7 @@ function renderTreeSection(title, matches, t, { connectRounds = false } = {}) {
               const nextMatches = colIdx < rounds.length - 1 ? byRound.get(rounds[colIdx + 1]) : null;
               const hdr = rMatches[0]?.label || `Round ${r}`;
               return `
-                <div class="round-col">
+                <div class="round-col" data-col-id="${colPrefix}_r${r}">
                   <div class="round-header">${escapeHtml(hdr)}</div>
                   <div class="round-matches">
                     ${rMatches
@@ -1698,53 +1839,121 @@ function renderTreeSection(title, matches, t, { connectRounds = false } = {}) {
 function renderTreeCard(t, m) {
   const playable = isMatchPlayable(t, m);
   const complete = isMatchComplete(t, m);
-  const status = m.autoBye ? 'BYE' : complete ? 'FINAL' : playable ? 'PLAY ›' : 'TBD';
+  const isGp = m.bracket === 'gp';
 
-  const rowsHtml =
-    t.matchSize === 4
-      ? m.slots
-          .map((p, idx) => {
-            const rankIdx = m.rankings.indexOf(idx);
-            const isWin =
-              m.bracket === 'gp'
-                ? rankIdx !== -1
-                : rankIdx === 0 || rankIdx === 1 || (m.isFinal && rankIdx === 2);
-            const name = p ? (isBye(p) ? 'BYE' : escapeHtml(p.name)) : 'TBD';
-            const tag = rankIdx !== -1 ? ['1st', '2nd', '3rd'][rankIdx] : '';
-            return `
-              <div class="tree-row ${isWin ? 'winner' : ''} ${!p || isBye(p) ? 'tbd' : ''}">
-                <span>${name}</span>
-                <span>${tag}</span>
-              </div>
-            `;
-          })
-          .join('')
-      : ['a', 'b']
-          .map((slot) => {
-            const p = m[slot];
-            const isWin = m.winner === slot;
-            const name = p ? (isBye(p) ? 'BYE' : escapeHtml(p.name)) : 'TBD';
-            return `
-              <div class="tree-row ${isWin ? 'winner' : ''} ${!p || isBye(p) ? 'tbd' : ''}">
-                <span>${name}</span>
-                <span>${isWin ? '✓' : ''}</span>
-              </div>
-            `;
-          })
-          .join('');
+  let status = 'TBD';
+  if (m.autoBye) status = 'BYE';
+  else if (complete) status = 'FINAL';
+  else if (playable) {
+    if (t.matchSize === 4) {
+      const realCount = m.slots.filter((s) => s && !isBye(s)).length;
+      const needed = m.isFinal || isGp ? Math.min(3, realCount) : Math.min(2, realCount);
+      status = m.isFinal || isGp ? `TAP 1ST–${needed === 3 ? '3RD' : '2ND'}` : 'TAP TOP 2';
+    } else {
+      status = 'TAP WINNER';
+    }
+  }
+
+  let rowsHtml = '';
+  if (t.matchSize === 4) {
+    let realVisIdx = 0;
+    const rankLabels = isGp ? ['🥇 +4', '🥈 +3', '🥉 +2'] : ['🥇 1ST', '🥈 2ND', '🥉 3RD'];
+
+    rowsHtml = m.slots
+      .map((p, idx) => {
+        const isEmptyOrBye = !p || isBye(p);
+        const rankIdx = m.rankings.indexOf(idx);
+        const isWin = isGp
+          ? rankIdx !== -1
+          : rankIdx === 0 || rankIdx === 1 || (m.isFinal && rankIdx === 2);
+        const isDimmed = complete && rankIdx === -1 && !isGp && !isEmptyOrBye;
+        const canTap = playable && !isEmptyOrBye;
+        const stripeCls = canTap ? `has-stripe p${(realVisIdx % 4) + 1}` : '';
+        if (!isEmptyOrBye) realVisIdx++;
+
+        const name = p ? (isBye(p) ? 'BYE' : escapeHtml(p.name)) : 'TBD';
+        let badgeHtml = '';
+        if (rankIdx !== -1) {
+          badgeHtml = `<span class="rank-pill r${rankIdx + 1}">${rankLabels[rankIdx]}</span>`;
+        } else if (isGp && complete && !isEmptyOrBye) {
+          badgeHtml = `<span class="rank-pill r4">4TH +1</span>`;
+        }
+
+        const classes = [
+          'tree-row-btn',
+          stripeCls,
+          isWin ? 'winner' : '',
+          isDimmed ? 'dimmed' : '',
+          isEmptyOrBye ? 'tbd' : '',
+        ]
+          .filter(Boolean)
+          .join(' ');
+
+        return `
+          <button
+            type="button"
+            class="${classes}"
+            ${canTap ? `data-tree-score-match="${m.id}" data-tree-score-slot="${idx}"` : 'disabled'}
+          >
+            <span class="tree-row-name">${name}</span>
+            ${badgeHtml}
+          </button>
+        `;
+      })
+      .join('');
+  } else {
+    rowsHtml = ['a', 'b']
+      .map((slot, sIdx) => {
+        const p = m[slot];
+        const isEmptyOrBye = !p || isBye(p);
+        const isWin = m.winner === slot;
+        const isDimmed = Boolean(m.winner && !isWin && !isEmptyOrBye);
+        const canTap = playable && !isEmptyOrBye;
+        const stripeCls = canTap ? `has-stripe p${sIdx + 1}` : '';
+        const name = p ? (isBye(p) ? 'BYE' : escapeHtml(p.name)) : 'TBD';
+        const badgeHtml = isWin ? `<span class="rank-pill win">✓ WIN</span>` : '';
+
+        const classes = [
+          'tree-row-btn',
+          stripeCls,
+          isWin ? 'winner' : '',
+          isDimmed ? 'dimmed' : '',
+          isEmptyOrBye ? 'tbd' : '',
+        ]
+          .filter(Boolean)
+          .join(' ');
+
+        return `
+          <button
+            type="button"
+            class="${classes}"
+            ${canTap ? `data-tree-score-match="${m.id}" data-tree-score-slot="${slot}"` : 'disabled'}
+          >
+            <span class="tree-row-name">${name}</span>
+            ${badgeHtml}
+          </button>
+        `;
+      })
+      .join('');
+  }
 
   return `
-    <button
-      type="button"
-      class="tree-card ${playable ? 'clickable' : ''} ${m.autoBye ? 'is-bye' : ''}"
-      ${playable ? `data-tree-match="${m.id}"` : 'disabled'}
-    >
+    <div class="tree-card ${m.autoBye ? 'is-bye' : ''}">
       <div class="tree-meta">
         <span>${escapeHtml(m.label)}</span>
-        <span>${status}</span>
+        <span class="tree-meta-right">
+          <span>${status}</span>
+          ${
+            playable
+              ? `<button type="button" class="tree-focus-btn" data-tree-focus="${m.id}" title="Open in Play view" aria-label="Open ${escapeHtml(
+                  m.label
+                )} in Play view">🎮</button>`
+              : ''
+          }
+        </span>
       </div>
       ${rowsHtml}
-    </button>
+    </div>
   `;
 }
 
