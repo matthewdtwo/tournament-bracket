@@ -16,6 +16,7 @@ import {
 
 const STORAGE_KEY = 'party_bracket_state_v3';
 const PREV_STORAGE_KEY = 'party_bracket_state_v2';
+const mobileTreeQuery = window.matchMedia('(max-width: 767px)');
 
 const appState = loadState();
 
@@ -42,7 +43,7 @@ function defaultState() {
       showPodium: false,
       swapSelected: null, // { matchId, slot }
       bracketFilter: 'all', // 'all' | 'wb' | 'lb' | 'gf'
-      treeOrientation: 'vertical', // 'vertical' | 'horizontal'
+      treeOrientationOverride: null, // null (responsive auto) | 'vertical' | 'horizontal'
       lastResetSnapshot: null, // { view, tab, setup, tournament, activeMatchId, showPodium, bracketFilter }
     },
   };
@@ -152,11 +153,27 @@ function applyTheme() {
   }
 }
 
+function isVerticalTree() {
+  if (appState.ui.treeOrientationOverride === 'vertical') return true;
+  if (appState.ui.treeOrientationOverride === 'horizontal') return false;
+  return mobileTreeQuery.matches;
+}
+
+mobileTreeQuery.addEventListener('change', () => {
+  if (
+    appState.view === 'tournament' &&
+    appState.tab === 'tree' &&
+    !appState.ui.treeOrientationOverride
+  ) {
+    render();
+  }
+});
+
 function render() {
   applyTheme();
   const appEl = document.getElementById('app');
   const inTournament = appState.view === 'tournament' && Boolean(appState.tournament);
-  const isWideBracket = inTournament && appState.tab === 'tree';
+  const isWideBracket = inTournament && appState.tab === 'tree' && !isVerticalTree();
 
   appEl.classList.toggle('has-bottom-nav', inTournament);
   appEl.classList.toggle('bracket-wide', isWideBracket);
@@ -256,6 +273,7 @@ function resetCurrentGame() {
     activeMatchId: appState.ui.activeMatchId,
     showPodium: appState.ui.showPodium,
     bracketFilter: appState.ui.bracketFilter,
+    treeOrientationOverride: appState.ui.treeOrientationOverride,
   };
 
   appState.tournament = null;
@@ -266,6 +284,7 @@ function resetCurrentGame() {
   appState.ui.showPodium = false;
   appState.ui.swapSelected = null;
   appState.ui.bracketFilter = 'all';
+  appState.ui.treeOrientationOverride = null;
 
   saveState();
   showToast('Everything reset — tap ↩ Undo to restore');
@@ -294,6 +313,7 @@ function undoLastReset() {
   appState.ui.activeMatchId = snap.activeMatchId || null;
   appState.ui.showPodium = Boolean(snap.showPodium);
   appState.ui.bracketFilter = snap.bracketFilter || 'all';
+  appState.ui.treeOrientationOverride = snap.treeOrientationOverride || null;
   appState.ui.lastResetSnapshot = null;
   appState.ui.swapSelected = null;
   saveState();
@@ -1260,7 +1280,7 @@ function playAgainWithSamePlayers() {
 function renderTreeTab(container) {
   const t = appState.tournament;
   const podium = getPodium(t);
-  const isVertical = appState.ui.treeOrientation !== 'horizontal';
+  const isVertical = isVerticalTree();
   const orientBtnHtml = `
     <button type="button" class="btn btn-secondary btn-sm" id="btn-tree-orient">
       ${isVertical ? '↔ Horizontal' : '↕ Vertical'}
@@ -1439,7 +1459,9 @@ function renderTreeTab(container) {
   container.innerHTML = `<div class="standings-stack">${podiumBannerHtml}${treeHtml}</div>`;
 
   document.getElementById('btn-tree-orient')?.addEventListener('click', () => {
-    appState.ui.treeOrientation = isVertical ? 'horizontal' : 'vertical';
+    const next = isVertical ? 'horizontal' : 'vertical';
+    const autoOrient = mobileTreeQuery.matches ? 'vertical' : 'horizontal';
+    appState.ui.treeOrientationOverride = next === autoOrient ? null : next;
     saveState();
     render();
   });
