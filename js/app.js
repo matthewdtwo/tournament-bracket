@@ -39,6 +39,7 @@ function defaultState() {
     },
     tournament: null,
     ui: {
+      theme: 'dark', // 'dark' | 'light'
       swapMode: false,
       swapSelected: null, // { matchId, slot }
       filter: 'all', // 'all' | 'wb' | 'lb' | 'gf'
@@ -95,7 +96,17 @@ function escapeHtml(str) {
     .replace(/'/g, '&#39;');
 }
 
+function applyTheme() {
+  const theme = appState.ui.theme === 'light' ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', theme);
+  const metaTheme = document.querySelector('meta[name="theme-color"]');
+  if (metaTheme) {
+    metaTheme.setAttribute('content', theme === 'light' ? '#f1f5f9' : '#0d1021');
+  }
+}
+
 function render() {
+  applyTheme();
   renderHeader();
   const main = document.getElementById('main-content');
   if (appState.view === 'bracket' && appState.tournament) {
@@ -107,10 +118,25 @@ function render() {
 
 function renderHeader() {
   const actions = document.getElementById('header-actions');
+  const isLight = appState.ui.theme === 'light';
+  const themeBtnHtml = `
+    <button
+      type="button"
+      class="btn btn-secondary btn-sm"
+      id="btn-theme-toggle"
+      title="Switch to ${isLight ? 'dark' : 'light'} theme"
+      aria-label="Switch to ${isLight ? 'dark' : 'light'} theme"
+    >
+      ${isLight ? '🌙 Dark' : '☀️ Light'}
+    </button>
+  `;
+
   if (appState.view === 'bracket' && appState.tournament) {
     actions.innerHTML = `
-      <button class="btn btn-secondary btn-sm" id="btn-back-setup">⚙️ Setup</button>
-      <button class="btn btn-secondary btn-sm" id="btn-share-results">📋 Share</button>
+      ${themeBtnHtml}
+      <button type="button" class="btn btn-secondary btn-sm" id="btn-back-setup">⚙️ Setup</button>
+      <button type="button" class="btn btn-secondary btn-sm" id="btn-print-bracket">🖨️ Print</button>
+      <button type="button" class="btn btn-secondary btn-sm" id="btn-share-results">📋 Share</button>
     `;
     document.getElementById('btn-back-setup').addEventListener('click', () => {
       appState.view = 'setup';
@@ -119,10 +145,14 @@ function renderHeader() {
       saveState();
       render();
     });
+    document.getElementById('btn-print-bracket').addEventListener('click', () => {
+      window.print();
+    });
     document.getElementById('btn-share-results').addEventListener('click', copyResultsSummary);
   } else if (appState.tournament) {
     actions.innerHTML = `
-      <button class="btn btn-cyan btn-sm" id="btn-resume-bracket">Resume Bracket →</button>
+      ${themeBtnHtml}
+      <button type="button" class="btn btn-cyan btn-sm" id="btn-resume-bracket">Resume Bracket →</button>
     `;
     document.getElementById('btn-resume-bracket').addEventListener('click', () => {
       appState.view = 'bracket';
@@ -130,8 +160,15 @@ function renderHeader() {
       render();
     });
   } else {
-    actions.innerHTML = '';
+    actions.innerHTML = themeBtnHtml;
   }
+
+  document.getElementById('btn-theme-toggle')?.addEventListener('click', () => {
+    appState.ui.theme = appState.ui.theme === 'light' ? 'dark' : 'light';
+    saveState();
+    applyTheme();
+    renderHeader();
+  });
 }
 
 /* ==================== SETUP VIEW ==================== */

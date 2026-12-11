@@ -1,6 +1,8 @@
 :root {
   --bg: #0b0e1d;
+  --bg-gradient: radial-gradient(circle at top right, #1a1f44 0%, #0b0e1d 55%);
   --bg-elevated: #141932;
+  --header-bg: rgba(20, 25, 50, 0.85);
   --surface: #1b2242;
   --surface-hover: #242d56;
   --border: rgba(255, 255, 255, 0.1);
@@ -10,6 +12,7 @@
   --accent: #ff3b5c;
   --accent-hover: #ff5773;
   --cyan: #22d3ee;
+  --cyan-text: #cffafe;
   --emerald: #34d399;
   --gold: #fbbf24;
   --silver: #cbd5e1;
@@ -17,6 +20,28 @@
   --radius: 14px;
   --radius-sm: 10px;
   --shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+}
+
+:root[data-theme="light"] {
+  --bg: #f1f5f9;
+  --bg-gradient: radial-gradient(circle at top right, #e0f2fe 0%, #f1f5f9 55%);
+  --bg-elevated: #ffffff;
+  --header-bg: rgba(255, 255, 255, 0.9);
+  --surface: #f8fafc;
+  --surface-hover: #e2e8f0;
+  --border: rgba(15, 23, 42, 0.1);
+  --border-strong: rgba(15, 23, 42, 0.22);
+  --text: #0f172a;
+  --text-muted: #475569;
+  --accent: #e11d48;
+  --accent-hover: #be123c;
+  --cyan: #0284c7;
+  --cyan-text: #075985;
+  --emerald: #059669;
+  --gold: #d97706;
+  --silver: #64748b;
+  --bronze: #c2410c;
+  --shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
 }
 
 *,
@@ -29,7 +54,7 @@ html,
 body {
   margin: 0;
   padding: 0;
-  background: radial-gradient(circle at top right, #1a1f44 0%, var(--bg) 55%);
+  background: var(--bg-gradient);
   background-attachment: fixed;
   color: var(--text);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
@@ -71,7 +96,7 @@ button {
   justify-content: space-between;
   gap: 12px;
   padding: 10px 14px;
-  background: rgba(20, 25, 50, 0.85);
+  background: var(--header-bg);
   backdrop-filter: blur(12px);
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -808,4 +833,147 @@ textarea.input {
 .rank-pill.r3 {
   background: rgba(249, 115, 22, 0.22);
   color: var(--bronze);
+}
+
+/* Light Theme Component Overrides */
+:root[data-theme="light"] .podium-place {
+  background: rgba(255, 255, 255, 0.85);
+}
+
+:root[data-theme="light"] .match-meta {
+  background: rgba(15, 23, 42, 0.04);
+}
+
+:root[data-theme="light"] .seed-badge {
+  background: rgba(15, 23, 42, 0.07);
+}
+
+:root[data-theme="light"] .btn-icon {
+  background: rgba(15, 23, 42, 0.04);
+}
+
+:root[data-theme="light"] .btn-cyan {
+  background: rgba(2, 132, 199, 0.1);
+}
+
+:root[data-theme="light"] .btn-cyan.active {
+  background: var(--cyan);
+  color: #fff;
+}
+
+:root[data-theme="light"] .swap-banner {
+  background: rgba(2, 132, 199, 0.1);
+  color: var(--cyan-text);
+}
+
+:root[data-theme="light"] .segment-btn.selected {
+  color: var(--cyan-text);
+}
+
+/* Print Stylesheet */
+@media print {
+  @page {
+    size: landscape;
+    margin: 0.45in;
+  }
+
+  html,
+  body {
+    background: #fff !important;
+    color: #000 !important;
+    min-height: auto;
+  }
+
+  .app-shell {
+    max-width: 100%;
+    padding: 0;
+  }
+
+  .top-header {
+    position: static;
+    background: #fff !important;
+    border: none;
+    border-bottom: 2px solid #000;
+    border-radius: 0;
+    padding: 0 0 8px;
+    margin-bottom: 12px;
+  }
+
+  .header-actions,
+  .bracket-toolbar,
+  .swap-banner,
+  .toast {
+    display: none !important;
+  }
+
+  .podium-banner {
+    background: #f8fafc !important;
+    border: 1px solid #94a3b8 !important;
+    break-inside: avoid;
+  }
+
+  .podium-place {
+    background: #fff !important;
+    border: 1px solid #cbd5e1 !important;
+  }
+
+  .bracket-scroll {
+    overflow: visible !important;
+  }
+
+  .bracket-columns,
+  .bracket-columns.compact-vertical {
+    flex-direction: row !important;
+    flex-wrap: wrap;
+    min-width: 0 !important;
+    gap: 12px;
+  }
+
+  .round-col {
+    width: 215px !important;
+    break-inside: avoid;
+  }
+
+  .round-header {
+    background: #f1f5f9 !important;
+    color: #000 !important;
+    border: 1px solid #94a3b8 !important;
+  }
+
+  .match-card {
+    background: #fff !important;
+    border: 1px solid #334155 !important;
+    box-shadow: none !important;
+    break-inside: avoid;
+  }
+
+  .match-meta {
+    background: #f1f5f9 !important;
+    color: #334155 !important;
+    border-bottom: 1px solid #cbd5e1 !important;
+  }
+
+  .slot-btn {
+    min-height: 32px;
+    padding: 5px 8px;
+    color: #000 !important;
+    border-bottom: 1px solid #cbd5e1 !important;
+  }
+
+  .slot-btn.winner {
+    background: #dcfce7 !important;
+  }
+
+  .slot-seed,
+  .place-label,
+  .brand-subtitle {
+    color: #475569 !important;
+  }
+
+  .card {
+    background: #fff !important;
+    border: 1px solid #cbd5e1 !important;
+    box-shadow: none !important;
+    break-inside: avoid;
+  }
 }
