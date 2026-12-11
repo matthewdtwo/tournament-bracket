@@ -22,7 +22,7 @@ const appState = loadState();
 function defaultState() {
   return {
     view: 'setup', // 'setup' | 'tournament'
-    tab: 'lineup', // 'lineup' | 'play' | 'standings'
+    tab: 'lineup', // 'lineup' | 'play' | 'tree' | 'standings'
     setup: {
       name: 'Mario Kart Cup',
       type: 'grand_prix', // 'grand_prix' | 'single' | 'double' | 'round_robin'
@@ -42,6 +42,7 @@ function defaultState() {
       showPodium: false,
       swapSelected: null, // { matchId, slot }
       bracketFilter: 'all', // 'all' | 'wb' | 'lb' | 'gf'
+      lastResetSnapshot: null, // { tournament, activeMatchId, showPodium, tab }
     },
   };
 }
@@ -154,10 +155,7 @@ function render() {
   applyTheme();
   const appEl = document.getElementById('app');
   const inTournament = appState.view === 'tournament' && Boolean(appState.tournament);
-  const isWideBracket =
-    inTournament &&
-    appState.tab === 'standings' &&
-    (appState.tournament.type === 'single' || appState.tournament.type === 'double');
+  const isWideBracket = inTournament && appState.tab === 'tree';
 
   appEl.classList.toggle('has-bottom-nav', inTournament);
   appEl.classList.toggle('bracket-wide', isWideBracket);
@@ -170,6 +168,8 @@ function render() {
     renderSetupView(main);
   } else if (appState.tab === 'play') {
     renderPlayTab(main);
+  } else if (appState.tab === 'tree') {
+    renderTreeTab(main);
   } else if (appState.tab === 'standings') {
     renderStandingsTab(main);
   } else {
@@ -193,10 +193,19 @@ function renderHeader(inTournament) {
   `;
 
   if (inTournament) {
+    const hasUndo = Boolean(appState.ui.lastResetSnapshot);
+    const resetOrUndoBtnHtml = hasUndo
+      ? `<button type="button" class="btn btn-cyan btn-sm btn-undo" id="btn-header-undo">↩ Undo</button>`
+      : `<button type="button" class="btn btn-secondary btn-sm" id="btn-header-reset">↺ Reset</button>`;
+
     actions.innerHTML = `
       ${themeBtnHtml}
+      ${resetOrUndoBtnHtml}
       <button type="button" class="btn btn-secondary btn-sm" id="btn-back-setup">⚙️ Setup</button>
     `;
+
+    document.getElementById('btn-header-reset')?.addEventListener('click', resetCurrentGame);
+    document.getElementById('btn-header-undo')?.addEventListener('click', undoLastReset);
     document.getElementById('btn-back-setup').addEventListener('click', () => {
       appState.view = 'setup';
       appState.ui.swapSelected = null;
@@ -225,18 +234,61 @@ function renderHeader(inTournament) {
   });
 }
 
+function resetCurrentGame() {
+  const t = appState.tournament;
+  if (!t) return;
+
+  appState.ui.lastResetSnapshot = {
+    tournament: JSON.parse(JSON.stringify(t)),
+    activeMatchId: appState.ui.activeMatchId,
+    showPodium: appState.ui.showPodium,
+    tab: appState.tab,
+  };
+
+  for (const m of t.matches) {
+    if (!m.autoBye) {
+      if (t.matchSize === 4) m.rankings = [];
+      else m.winner = null;
+    }
+  }
+  propagateAll(t);
+  const ordered = getOrderedPlayableMatches(t);
+  const firstReady =
+    ordered.find((m) => isMatchPlayable(t, m) && !isMatchComplete(t, m)) || ordered[0];
+  appState.ui.activeMatchId = firstReady?.id || null;
+  appState.ui.showPodium = false;
+  appState.ui.swapSelected = null;
+  saveState();
+  showToast('Game reset — tap ↩ Undo to restore');
+  render();
+}
+
+function undoLastReset() {
+  const snap = appState.ui.lastResetSnapshot;
+  if (!snap || !snap.tournament) return;
+
+  appState.tournament = snap.tournament;
+  appState.ui.activeMatchId = snap.activeMatchId;
+  appState.ui.showPodium = Boolean(snap.showPodium);
+  appState.tab = snap.tab || 'play';
+  appState.ui.lastResetSnapshot = null;
+  appState.ui.swapSelected = null;
+  saveState();
+  showToast('Reset undone!');
+  render();
+}
+
 function renderBottomNav(inTournament) {
   const nav = document.getElementById('bottom-nav');
   if (!inTournament) {
     nav.innerHTML = '';
     return;
   }
-  const t = appState.tournament;
-  const thirdLabel = t.type === 'single' || t.type === 'double' ? 'Bracket' : 'Standings';
   const tabs = [
     { id: 'lineup', icon: '📋', label: 'Lineup' },
     { id: 'play', icon: '🎮', label: 'Play' },
-    { id: 'standings', icon: '🏆', label: thirdLabel },
+    { id: 'tree', icon: '🌿', label: 'Tree' },
+    { id: 'standings', icon: '🏆', label: 'Standings' },
   ];
 
   nav.innerHTML = tabs
@@ -511,6 +563,7 @@ function startTournamentWithParticipants(participants) {
   appState.ui.showPodium = false;
   appState.ui.swapSelected = null;
   appState.ui.bracketFilter = 'all';
+  appState.ui.lastResetSnapshot = null;
   saveState();
   render();
 }
@@ -688,6 +741,7 @@ function renderLineupTab(container) {
       const ok = swapSlots(t, prev.matchId, prev.slot, matchId, slot);
       appState.ui.swapSelected = null;
       if (ok) {
+        appState.ui.lastResetSnapshot = null;
         saveState();
         showToast('Swapped!');
       } else {
@@ -1050,9 +1104,11 @@ function renderPlayTab(container) {
 
   document.getElementById('btn-clear-current')?.addEventListener('click', () => {
     if (t.matchSize === 4 && m.rankings.length > 0) {
-      setMatchWinner(t, m.id, m.rankings[0]);
-      saveState();
-      render();
+      if (setMatchWinner(t, m.id, m.rankings[0])) {
+        appState.ui.lastResetSnapshot = null;
+        saveState();
+        render();
+      }
     }
   });
 
@@ -1060,6 +1116,7 @@ function renderPlayTab(container) {
     btn.addEventListener('click', () => {
       const slot = btn.dataset.playSlot;
       if (setMatchWinner(t, m.id, slot)) {
+        appState.ui.lastResetSnapshot = null;
         saveState();
         render();
       }
@@ -1164,7 +1221,123 @@ function playAgainWithSamePlayers() {
   showToast('New shuffled lineup ready!');
 }
 
-/* ==================== STANDINGS / BRACKET TAB ==================== */
+/* ==================== TREE TAB ==================== */
+
+function renderTreeTab(container) {
+  const t = appState.tournament;
+  let treeHtml = '';
+
+  if (t.type === 'grand_prix') {
+    const gpMatches = t.matches.filter((m) => m.bracket === 'gp');
+    const gf = t.matches.find((m) => m.id === 'gf_m1');
+    const byRound = groupMatchesByRound(gpMatches);
+    const rounds = Array.from(byRound.keys()).sort((a, b) => a - b);
+
+    treeHtml = `
+      <section class="panel" style="padding:12px;">
+        <div class="section-bar" style="margin-bottom:8px;">
+          <span class="label-row">Grand Prix Tree</span>
+          <span style="font-size:0.74rem;color:var(--text-muted);font-weight:700;">Tap any ready race to score</span>
+        </div>
+        <div class="bracket-scroll">
+          <div class="bracket-columns" style="gap:18px;">
+            ${rounds
+              .map((r) => {
+                const rMatches = byRound.get(r);
+                const sitOuts = getGrandPrixRoundSitOuts(t, r);
+                const hdr = sitOuts.length > 0 ? `Round ${r} (Out: ${sitOuts.join(', ')})` : `Round ${r}`;
+                return `
+                  <div class="round-col">
+                    <div class="round-header">${escapeHtml(hdr)}</div>
+                    <div class="round-matches">
+                      ${rMatches
+                        .map((m) => `<div class="tree-node">${renderTreeCard(t, m)}</div>`)
+                        .join('')}
+                    </div>
+                  </div>
+                `;
+              })
+              .join('')}
+            ${
+              gf
+                ? `
+              <div class="gp-flow-arrow" aria-hidden="true">→</div>
+              <div class="round-col">
+                <div class="round-header">👑 Grand Final</div>
+                <div class="round-matches">
+                  <div class="tree-node">${renderTreeCard(t, gf)}</div>
+                </div>
+              </div>
+            `
+                : ''
+            }
+          </div>
+        </div>
+      </section>
+    `;
+  } else if (t.type === 'round_robin') {
+    const rrMatches = t.matches.filter((m) => m.bracket === 'rr' && !isBye(m.a) && !isBye(m.b));
+    treeHtml = renderTreeSection('Round Robin Schedule', rrMatches, t, { connectRounds: false });
+  } else {
+    const filter = appState.ui.bracketFilter;
+    const filterHtml =
+      t.type === 'double'
+        ? `
+      <div class="pill-group">
+        <button type="button" class="pill ${filter === 'all' ? 'active' : ''}" data-b-filter="all">All</button>
+        <button type="button" class="pill ${filter === 'wb' ? 'active' : ''}" data-b-filter="wb">Winners</button>
+        <button type="button" class="pill ${filter === 'lb' ? 'active' : ''}" data-b-filter="lb">Losers</button>
+        <button type="button" class="pill ${filter === 'gf' ? 'active' : ''}" data-b-filter="gf">Finals</button>
+      </div>
+    `
+        : '';
+
+    const wb = t.matches.filter((m) => m.bracket === 'wb');
+    const lb = t.matches.filter((m) => m.bracket === 'lb');
+    const third = t.matches.filter((m) => m.bracket === 'third');
+    const gf = t.matches.filter((m) => m.bracket === 'gf' && (m.id === 'gf_m1' || (m.a && m.b)));
+
+    let sections = '';
+    if (filter === 'all' || filter === 'wb') {
+      sections += renderTreeSection(t.type === 'double' ? 'Winners Bracket' : 'Bracket', wb, t, {
+        connectRounds: true,
+      });
+    }
+    if (third.length > 0 && (filter === 'all' || filter === 'wb')) {
+      sections += renderTreeSection('3rd Place Match', third, t, { connectRounds: false });
+    }
+    if (lb.length > 0 && (filter === 'all' || filter === 'lb')) {
+      sections += renderTreeSection('Losers Bracket', lb, t, { connectRounds: true });
+    }
+    if (gf.length > 0 && (filter === 'all' || filter === 'gf')) {
+      sections += renderTreeSection('Grand Finals', gf, t, { connectRounds: gf.length > 1 });
+    }
+
+    treeHtml = `${filterHtml}${sections}`;
+  }
+
+  container.innerHTML = `<div class="standings-stack">${treeHtml}</div>`;
+
+  container.querySelectorAll('[data-b-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      appState.ui.bracketFilter = btn.dataset.bFilter;
+      saveState();
+      render();
+    });
+  });
+
+  container.querySelectorAll('[data-tree-match]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      appState.tab = 'play';
+      appState.ui.activeMatchId = btn.dataset.treeMatch;
+      appState.ui.showPodium = false;
+      saveState();
+      render();
+    });
+  });
+}
+
+/* ==================== STANDINGS TAB ==================== */
 
 function renderStandingsTab(container) {
   const t = appState.tournament;
@@ -1305,97 +1478,178 @@ function renderStandingsTab(container) {
       </section>
     `;
   } else {
-    const filter = appState.ui.bracketFilter;
-    const filterHtml =
-      t.type === 'double'
-        ? `
-      <div class="pill-group">
-        <button type="button" class="pill ${filter === 'all' ? 'active' : ''}" data-b-filter="all">All</button>
-        <button type="button" class="pill ${filter === 'wb' ? 'active' : ''}" data-b-filter="wb">Winners</button>
-        <button type="button" class="pill ${filter === 'lb' ? 'active' : ''}" data-b-filter="lb">Losers</button>
-        <button type="button" class="pill ${filter === 'gf' ? 'active' : ''}" data-b-filter="gf">Finals</button>
-      </div>
-    `
-        : '';
-
-    const wb = t.matches.filter((m) => m.bracket === 'wb');
-    const lb = t.matches.filter((m) => m.bracket === 'lb');
-    const third = t.matches.filter((m) => m.bracket === 'third');
-    const gf = t.matches.filter((m) => m.bracket === 'gf' && (m.id === 'gf_m1' || (m.a && m.b)));
-
-    let trees = '';
-    if (filter === 'all' || filter === 'wb') {
-      trees += renderTreeSection(t.type === 'double' ? 'Winners Bracket' : 'Bracket', wb, t);
-    }
-    if (third.length > 0 && (filter === 'all' || filter === 'wb')) {
-      trees += renderTreeSection('3rd Place Match', third, t);
-    }
-    if (lb.length > 0 && (filter === 'all' || filter === 'lb')) {
-      trees += renderTreeSection('Losers Bracket', lb, t);
-    }
-    if (gf.length > 0 && (filter === 'all' || filter === 'gf')) {
-      trees += renderTreeSection('Grand Finals', gf, t);
-    }
-
-    mainContentHtml = `${filterHtml}${trees}`;
+    const rows = getEliminationStandings(t, podium);
+    mainContentHtml = `
+      <section class="panel">
+        <div class="section-bar">
+          <span class="label-row">Player Standings</span>
+        </div>
+        <table class="standings-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Player</th>
+              <th>Status</th>
+              <th class="num">Wins</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rows
+              .map(
+                (row, idx) => `
+              <tr>
+                <td>${
+                  row.rank === 1
+                    ? '🥇'
+                    : row.rank === 2
+                    ? '🥈'
+                    : row.rank === 3
+                    ? '🥉'
+                    : idx + 1
+                }</td>
+                <td><strong>${escapeHtml(row.participant.name)}</strong></td>
+                <td><span class="status-pill ${row.statusCls}">${escapeHtml(row.status)}</span></td>
+                <td class="num">${row.wins}</td>
+              </tr>
+            `
+              )
+              .join('')}
+          </tbody>
+        </table>
+      </section>
+    `;
   }
 
   container.innerHTML = `
     <div class="standings-stack">
       ${podiumStripHtml}
       ${mainContentHtml}
-      <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        ${
-          podium.isComplete
-            ? `<button type="button" class="btn btn-primary" style="flex:1;" id="btn-standings-again">🔀 Play Again</button>`
-            : ''
-        }
-        <button type="button" class="btn btn-secondary" style="flex:1;" id="btn-reset-scores">↺ Reset Scores</button>
-      </div>
+      ${
+        podium.isComplete
+          ? `<button type="button" class="btn btn-primary btn-lg" id="btn-standings-again">🔀 Play Again (Same Players)</button>`
+          : ''
+      }
     </div>
   `;
-
-  container.querySelectorAll('[data-b-filter]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      appState.ui.bracketFilter = btn.dataset.bFilter;
-      saveState();
-      render();
-    });
-  });
-
-  container.querySelectorAll('[data-tree-match]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      appState.tab = 'play';
-      appState.ui.activeMatchId = btn.dataset.treeMatch;
-      appState.ui.showPodium = false;
-      saveState();
-      render();
-    });
-  });
 
   document.getElementById('btn-standings-again')?.addEventListener('click', () => {
     playAgainWithSamePlayers();
   });
-
-  document.getElementById('btn-reset-scores')?.addEventListener('click', () => {
-    if (!confirm('Reset all match results? Your lineup will be kept.')) return;
-    for (const m of t.matches) {
-      if (!m.autoBye) {
-        if (t.matchSize === 4) m.rankings = [];
-        else m.winner = null;
-      }
-    }
-    propagateAll(t);
-    const ordered = getOrderedPlayableMatches(t);
-    appState.ui.activeMatchId = ordered[0]?.id || null;
-    appState.ui.showPodium = false;
-    saveState();
-    showToast('Scores reset');
-    render();
-  });
 }
 
-function renderTreeSection(title, matches, t) {
+function getEliminationStandings(t, podium) {
+  const stats = new Map();
+  for (const p of t.participants) {
+    stats.set(p.id, {
+      participant: p,
+      wins: 0,
+      losses: 0,
+      inWb: false,
+      inLb: false,
+      inThird: false,
+    });
+  }
+
+  for (const m of t.matches) {
+    if (m.autoBye) continue;
+    const complete = isMatchComplete(t, m);
+
+    if (t.matchSize === 4) {
+      if (!complete) {
+        for (const s of m.slots) {
+          if (!s || isBye(s) || !stats.has(s.id)) continue;
+          const st = stats.get(s.id);
+          if (m.bracket === 'wb' || m.bracket === 'gf') st.inWb = true;
+          else if (m.bracket === 'lb') st.inLb = true;
+        }
+      } else {
+        const advCount = m.isFinal ? 1 : 2;
+        const advIds = new Set(
+          m.rankings
+            .slice(0, advCount)
+            .map((idx) => m.slots[idx]?.id)
+            .filter(Boolean)
+        );
+        for (const s of m.slots) {
+          if (!s || isBye(s) || !stats.has(s.id)) continue;
+          if (advIds.has(s.id)) stats.get(s.id).wins++;
+          else stats.get(s.id).losses++;
+        }
+      }
+    } else {
+      if (!complete) {
+        for (const s of [m.a, m.b]) {
+          if (!s || isBye(s) || !stats.has(s.id)) continue;
+          const st = stats.get(s.id);
+          if (m.bracket === 'wb' || m.bracket === 'gf') st.inWb = true;
+          else if (m.bracket === 'lb') st.inLb = true;
+          else if (m.bracket === 'third') st.inThird = true;
+        }
+      } else {
+        const w = m.winner === 'a' ? m.a : m.b;
+        const l = m.winner === 'a' ? m.b : m.a;
+        if (w && !isBye(w) && stats.has(w.id)) stats.get(w.id).wins++;
+        if (l && !isBye(l) && stats.has(l.id)) stats.get(l.id).losses++;
+      }
+    }
+  }
+
+  const rows = Array.from(stats.values()).map((st) => {
+    const id = st.participant.id;
+    let rank = null;
+    let status = 'Eliminated';
+    let statusCls = 'status-out';
+    let sortGroup = 6;
+
+    if (podium.first?.id === id) {
+      rank = 1;
+      status = 'Champion';
+      statusCls = 'status-champ';
+      sortGroup = 1;
+    } else if (podium.second?.id === id) {
+      rank = 2;
+      status = '2nd Place';
+      statusCls = 'status-champ';
+      sortGroup = 2;
+    } else if (podium.third?.id === id) {
+      rank = 3;
+      status = '3rd Place';
+      statusCls = 'status-champ';
+      sortGroup = 3;
+    } else if (st.inWb) {
+      status = t.type === 'double' ? 'In Winners' : 'Active';
+      statusCls = 'status-alive';
+      sortGroup = 4;
+    } else if (st.inLb) {
+      status = 'In Losers';
+      statusCls = 'status-losers';
+      sortGroup = 5;
+    } else if (st.inThird) {
+      status = '3rd Place Match';
+      statusCls = 'status-losers';
+      sortGroup = 5;
+    }
+
+    return {
+      ...st,
+      rank,
+      status,
+      statusCls,
+      sortGroup,
+    };
+  });
+
+  rows.sort((a, b) => {
+    if (a.sortGroup !== b.sortGroup) return a.sortGroup - b.sortGroup;
+    if (b.wins !== a.wins) return b.wins - a.wins;
+    if (a.losses !== b.losses) return a.losses - b.losses;
+    return a.participant.seed - b.participant.seed;
+  });
+
+  return rows;
+}
+
+function renderTreeSection(title, matches, t, { connectRounds = false } = {}) {
   const byRound = groupMatchesByRound(matches);
   const rounds = Array.from(byRound.keys()).sort((a, b) => a - b);
 
@@ -1407,14 +1661,29 @@ function renderTreeSection(title, matches, t) {
       <div class="bracket-scroll">
         <div class="bracket-columns">
           ${rounds
-            .map((r) => {
+            .map((r, colIdx) => {
               const rMatches = byRound.get(r);
+              const prevMatches = colIdx > 0 ? byRound.get(rounds[colIdx - 1]) : null;
+              const nextMatches = colIdx < rounds.length - 1 ? byRound.get(rounds[colIdx + 1]) : null;
               const hdr = rMatches[0]?.label || `Round ${r}`;
               return `
                 <div class="round-col">
                   <div class="round-header">${escapeHtml(hdr)}</div>
                   <div class="round-matches">
-                    ${rMatches.map((m) => renderTreeCard(t, m)).join('')}
+                    ${rMatches
+                      .map((m, mIdx) => {
+                        const inCls = connectRounds && prevMatches ? 'has-in' : '';
+                        let outCls = '';
+                        if (connectRounds && nextMatches) {
+                          if (nextMatches.length === rMatches.length) {
+                            outCls = 'has-out-straight';
+                          } else if (nextMatches.length * 2 === rMatches.length) {
+                            outCls = mIdx % 2 === 0 ? 'has-out-down' : 'has-out-up';
+                          }
+                        }
+                        return `<div class="tree-node ${inCls} ${outCls}">${renderTreeCard(t, m)}</div>`;
+                      })
+                      .join('')}
                   </div>
                 </div>
               `;
@@ -1436,7 +1705,10 @@ function renderTreeCard(t, m) {
       ? m.slots
           .map((p, idx) => {
             const rankIdx = m.rankings.indexOf(idx);
-            const isWin = rankIdx === 0 || rankIdx === 1 || (m.isFinal && rankIdx === 2);
+            const isWin =
+              m.bracket === 'gp'
+                ? rankIdx !== -1
+                : rankIdx === 0 || rankIdx === 1 || (m.isFinal && rankIdx === 2);
             const name = p ? (isBye(p) ? 'BYE' : escapeHtml(p.name)) : 'TBD';
             const tag = rankIdx !== -1 ? ['1st', '2nd', '3rd'][rankIdx] : '';
             return `

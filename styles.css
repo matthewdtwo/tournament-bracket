@@ -227,6 +227,21 @@ button {
   color: var(--cyan);
 }
 
+.btn-undo {
+  box-shadow: 0 0 0 2px var(--cyan-soft);
+  animation: undoPulse 1.8s ease-in-out infinite;
+}
+
+@keyframes undoPulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 2px var(--cyan-soft);
+  }
+  50% {
+    box-shadow: 0 0 0 4px rgba(56, 189, 248, 0.28);
+  }
+}
+
 .btn-ghost {
   color: var(--text-muted);
   padding: 0 8px;
@@ -422,14 +437,14 @@ textarea.roster-input {
 
 .has-bottom-nav .bottom-nav {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 6px;
   position: fixed;
   bottom: 0;
   left: 0;
   right: 0;
   z-index: 50;
-  padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
+  padding: 8px 8px calc(8px + env(safe-area-inset-bottom));
   background: var(--header-bg);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
@@ -952,6 +967,35 @@ textarea.roster-input {
   background: var(--emerald-soft);
 }
 
+.status-pill {
+  display: inline-block;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.status-pill.status-champ {
+  background: rgba(245, 158, 11, 0.22);
+  color: var(--gold);
+}
+
+.status-pill.status-alive {
+  background: var(--emerald-soft);
+  color: var(--emerald);
+}
+
+.status-pill.status-losers {
+  background: var(--cyan-soft);
+  color: var(--cyan);
+}
+
+.status-pill.status-out {
+  background: var(--surface-2);
+  color: var(--text-muted);
+}
+
 .pill-group {
   display: flex;
   gap: 6px;
@@ -979,13 +1023,13 @@ textarea.roster-input {
 
 .bracket-scroll {
   overflow-x: auto;
-  padding-bottom: 8px;
+  padding: 4px 2px 10px;
   -webkit-overflow-scrolling: touch;
 }
 
 .bracket-columns {
   display: flex;
-  gap: 14px;
+  gap: 28px;
   align-items: stretch;
   min-width: max-content;
 }
@@ -1012,8 +1056,71 @@ textarea.roster-input {
   display: flex;
   flex-direction: column;
   justify-content: space-around;
-  gap: 10px;
+  gap: 0;
   flex: 1;
+}
+
+.tree-node {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  position: relative;
+  padding: 6px 0;
+}
+
+.tree-node.has-in::before {
+  content: "";
+  position: absolute;
+  left: -14px;
+  top: 50%;
+  width: 14px;
+  height: 2px;
+  background: var(--border-strong);
+  transform: translateY(-50%);
+}
+
+.tree-node.has-out-straight::after {
+  content: "";
+  position: absolute;
+  right: -14px;
+  top: 50%;
+  width: 14px;
+  height: 2px;
+  background: var(--border-strong);
+  transform: translateY(-50%);
+}
+
+.tree-node.has-out-down::after {
+  content: "";
+  position: absolute;
+  right: -14px;
+  top: 50%;
+  width: 14px;
+  height: 50%;
+  border-top: 2px solid var(--border-strong);
+  border-right: 2px solid var(--border-strong);
+  border-top-right-radius: 6px;
+}
+
+.tree-node.has-out-up::after {
+  content: "";
+  position: absolute;
+  right: -14px;
+  top: 0;
+  width: 14px;
+  height: 50%;
+  border-bottom: 2px solid var(--border-strong);
+  border-right: 2px solid var(--border-strong);
+  border-bottom-right-radius: 6px;
+}
+
+.gp-flow-arrow {
+  align-self: center;
+  font-size: 1.2rem;
+  color: var(--gold);
+  font-weight: 900;
+  padding: 0 2px;
+  flex-shrink: 0;
 }
 
 .tree-card {
