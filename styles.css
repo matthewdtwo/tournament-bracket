@@ -155,6 +155,19 @@ button {
   font-size: 1.02rem;
   font-weight: 800;
   letter-spacing: -0.02em;
+  white-space: nowrap;
+}
+
+@media (max-width: 420px) {
+  .brand-icon {
+    width: 28px;
+    height: 28px;
+    font-size: 0.95rem;
+    border-radius: 8px;
+  }
+  .brand-title {
+    font-size: 0.92rem;
+  }
 }
 
 .header-actions {
@@ -1285,7 +1298,7 @@ textarea.roster-input {
 }
 
 .tree-row-btn.dimmed {
-  opacity: 0.5;
+  opacity: 0.65;
 }
 
 .tree-row-btn.tbd {
@@ -1299,6 +1312,151 @@ textarea.roster-input {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Vertical Tree Layout */
+.tree-controls-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.vtree-scroll {
+  overflow-x: auto;
+  padding: 4px 0 6px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.vtree-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  width: max-content;
+  min-width: 100%;
+}
+
+.vtree-round-block {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.vtree-round-hdr {
+  font-size: 0.76rem;
+  font-weight: 800;
+  color: var(--cyan);
+  background: var(--cyan-soft);
+  border-radius: 8px;
+  padding: 5px 10px;
+  text-align: center;
+  margin-bottom: 6px;
+}
+
+.vtree-round-row {
+  display: flex;
+  justify-content: center;
+  align-items: stretch;
+  gap: 0;
+}
+
+.vtree-node {
+  flex: 1;
+  min-width: 158px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  padding: 14px 4px;
+}
+
+.vtree-node .tree-card {
+  max-width: 240px;
+}
+
+.vtree-node.is-single {
+  max-width: 260px;
+  margin: 0 auto;
+}
+
+.vtree-node.has-top-in::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 2px;
+  height: 14px;
+  background: var(--border-strong);
+  transform: translateX(-50%);
+}
+
+.vtree-node.has-bottom-straight::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  width: 2px;
+  height: 14px;
+  background: var(--border-strong);
+  transform: translateX(-50%);
+}
+
+.vtree-node.has-bottom-right::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  width: 50%;
+  height: 14px;
+  border-left: 2px solid var(--border-strong);
+  border-bottom: 2px solid var(--border-strong);
+  border-bottom-left-radius: 6px;
+}
+
+.vtree-node.has-bottom-left::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  right: 50%;
+  width: 50%;
+  height: 14px;
+  border-right: 2px solid var(--border-strong);
+  border-bottom: 2px solid var(--border-strong);
+  border-bottom-right-radius: 6px;
+}
+
+.vtree-flow-down {
+  text-align: center;
+  color: var(--gold);
+  font-size: 0.95rem;
+  font-weight: 900;
+  line-height: 1;
+  padding: 4px 0 8px;
+}
+
+.vtree-compact .tree-meta {
+  padding: 4px 7px;
+  font-size: 0.64rem;
+}
+
+.vtree-compact .tree-row-btn {
+  min-height: 38px;
+  padding: 6px 7px 6px 10px;
+  font-size: 0.84rem;
+  gap: 4px;
+}
+
+.vtree-compact .rank-pill {
+  font-size: 0.68rem;
+  padding: 3px 6px;
+}
+
+.vtree-compact .tree-focus-btn {
+  min-width: 22px;
+  min-height: 20px;
+  font-size: 0.68rem;
 }
 
 /* Toast */

@@ -42,7 +42,8 @@ function defaultState() {
       showPodium: false,
       swapSelected: null, // { matchId, slot }
       bracketFilter: 'all', // 'all' | 'wb' | 'lb' | 'gf'
-      lastResetSnapshot: null, // { tournament, activeMatchId, showPodium, tab }
+      treeOrientation: 'vertical', // 'vertical' | 'horizontal'
+      lastResetSnapshot: null, // { view, tab, setup, tournament, activeMatchId, showPodium, bracketFilter }
     },
   };
 }
@@ -1259,6 +1260,12 @@ function playAgainWithSamePlayers() {
 function renderTreeTab(container) {
   const t = appState.tournament;
   const podium = getPodium(t);
+  const isVertical = appState.ui.treeOrientation !== 'horizontal';
+  const orientBtnHtml = `
+    <button type="button" class="btn btn-secondary btn-sm" id="btn-tree-orient">
+      ${isVertical ? '↔ Horizontal' : '↕ Vertical'}
+    </button>
+  `;
   let treeHtml = '';
 
   const podiumBannerHtml = podium.isComplete
@@ -1280,125 +1287,162 @@ function renderTreeTab(container) {
     const byRound = groupMatchesByRound(gpMatches);
     const rounds = Array.from(byRound.keys()).sort((a, b) => a - b);
 
-    const jumpBarHtml = `
-      <div class="tree-jump-bar">
-        ${rounds
-          .map(
-            (r) =>
-              `<button type="button" class="pill" data-jump-col="gp_r${r}">Round ${r}</button>`
-          )
-          .join('')}
-        ${gf ? `<button type="button" class="pill" data-jump-col="gp_gf">👑 Final</button>` : ''}
-      </div>
-    `;
+    if (isVertical) {
+      treeHtml = `
+        <div class="tree-controls-row">
+          <span style="font-size:0.76rem;color:var(--text-muted);font-weight:700;">Tap names to score</span>
+          ${orientBtnHtml}
+        </div>
+        ${renderVerticalGrandPrixTree(t, byRound, rounds, gf)}
+      `;
+    } else {
+      const jumpBarHtml = `
+        <div class="tree-jump-bar" style="flex:1;">
+          ${rounds
+            .map(
+              (r) =>
+                `<button type="button" class="pill" data-jump-col="gp_r${r}">Round ${r}</button>`
+            )
+            .join('')}
+          ${gf ? `<button type="button" class="pill" data-jump-col="gp_gf">👑 Final</button>` : ''}
+        </div>
+      `;
 
-    treeHtml = `
-      ${jumpBarHtml}
-      <section class="panel tree-panel">
-        <div class="section-bar" style="margin-bottom:8px;">
-          <span class="label-row">Grand Prix</span>
-          <span style="font-size:0.74rem;color:var(--text-muted);font-weight:700;">Tap names to score</span>
+      treeHtml = `
+        <div class="tree-controls-row">
+          ${jumpBarHtml}
+          ${orientBtnHtml}
         </div>
-        <div class="bracket-scroll">
-          <div class="bracket-columns" style="gap:18px;">
-            ${rounds
-              .map((r) => {
-                const rMatches = byRound.get(r);
-                const sitOuts = getGrandPrixRoundSitOuts(t, r);
-                return `
-                  <div class="round-col" data-col-id="gp_r${r}">
-                    <div class="round-header">
-                      Round ${r}
-                      ${
-                        sitOuts.length > 0
-                          ? `<span class="round-sub">Out: ${escapeHtml(sitOuts.join(', '))}</span>`
-                          : ''
-                      }
-                    </div>
-                    <div class="round-matches">
-                      ${rMatches
-                        .map((m) => `<div class="tree-node">${renderTreeCard(t, m)}</div>`)
-                        .join('')}
-                    </div>
-                  </div>
-                `;
-              })
-              .join('')}
-            ${
-              gf
-                ? `
-              <div class="gp-flow-arrow" aria-hidden="true">→</div>
-              <div class="round-col" data-col-id="gp_gf">
-                <div class="round-header">👑 Grand Final<span class="round-sub">Top 4</span></div>
-                <div class="round-matches">
-                  <div class="tree-node">${renderTreeCard(t, gf)}</div>
-                </div>
-              </div>
-            `
-                : ''
-            }
+        <section class="panel tree-panel">
+          <div class="section-bar" style="margin-bottom:8px;">
+            <span class="label-row">Grand Prix</span>
+            <span style="font-size:0.74rem;color:var(--text-muted);font-weight:700;">Tap names to score</span>
           </div>
-        </div>
-      </section>
-    `;
+          <div class="bracket-scroll">
+            <div class="bracket-columns" style="gap:18px;">
+              ${rounds
+                .map((r) => {
+                  const rMatches = byRound.get(r);
+                  const sitOuts = getGrandPrixRoundSitOuts(t, r);
+                  return `
+                    <div class="round-col" data-col-id="gp_r${r}">
+                      <div class="round-header">
+                        Round ${r}
+                        ${
+                          sitOuts.length > 0
+                            ? `<span class="round-sub">Out: ${escapeHtml(sitOuts.join(', '))}</span>`
+                            : ''
+                        }
+                      </div>
+                      <div class="round-matches">
+                        ${rMatches
+                          .map((m) => `<div class="tree-node">${renderTreeCard(t, m)}</div>`)
+                          .join('')}
+                      </div>
+                    </div>
+                  `;
+                })
+                .join('')}
+              ${
+                gf
+                  ? `
+                <div class="gp-flow-arrow" aria-hidden="true">→</div>
+                <div class="round-col" data-col-id="gp_gf">
+                  <div class="round-header">👑 Grand Final<span class="round-sub">Top 4</span></div>
+                  <div class="round-matches">
+                    <div class="tree-node">${renderTreeCard(t, gf)}</div>
+                  </div>
+                </div>
+              `
+                  : ''
+              }
+            </div>
+          </div>
+        </section>
+      `;
+    }
   } else if (t.type === 'round_robin') {
     const rrMatches = t.matches.filter((m) => m.bracket === 'rr' && !isBye(m.a) && !isBye(m.b));
-    treeHtml = renderTreeSection('Round Robin Schedule', rrMatches, t, {
-      connectRounds: false,
-      colPrefix: 'rr',
-      showJumpBar: true,
-    });
+    const controlsHtml = `
+      <div class="tree-controls-row">
+        <span style="font-size:0.76rem;color:var(--text-muted);font-weight:700;">Tap names to score</span>
+        ${orientBtnHtml}
+      </div>
+    `;
+    treeHtml =
+      controlsHtml +
+      (isVertical
+        ? renderVerticalTreeSection('Round Robin Schedule', rrMatches, t, { connectRounds: false })
+        : renderTreeSection('Round Robin Schedule', rrMatches, t, {
+            connectRounds: false,
+            colPrefix: 'rr',
+            showJumpBar: true,
+          }));
   } else {
     const filter = appState.ui.bracketFilter;
     const filterHtml =
       t.type === 'double'
         ? `
-      <div class="pill-group">
+      <div class="pill-group" style="flex:1;">
         <button type="button" class="pill ${filter === 'all' ? 'active' : ''}" data-b-filter="all">All</button>
         <button type="button" class="pill ${filter === 'wb' ? 'active' : ''}" data-b-filter="wb">Winners</button>
         <button type="button" class="pill ${filter === 'lb' ? 'active' : ''}" data-b-filter="lb">Losers</button>
         <button type="button" class="pill ${filter === 'gf' ? 'active' : ''}" data-b-filter="gf">Finals</button>
       </div>
     `
-        : '';
+        : `<span style="font-size:0.76rem;color:var(--text-muted);font-weight:700;">Tap names to score</span>`;
+
+    const controlsHtml = `
+      <div class="tree-controls-row">
+        ${filterHtml}
+        ${orientBtnHtml}
+      </div>
+    `;
 
     const wb = t.matches.filter((m) => m.bracket === 'wb');
     const lb = t.matches.filter((m) => m.bracket === 'lb');
     const third = t.matches.filter((m) => m.bracket === 'third');
     const gf = t.matches.filter((m) => m.bracket === 'gf' && (m.id === 'gf_m1' || (m.a && m.b)));
 
+    const sectionFn = isVertical ? renderVerticalTreeSection : renderTreeSection;
     let sections = '';
     if (filter === 'all' || filter === 'wb') {
-      sections += renderTreeSection(t.type === 'double' ? 'Winners Bracket' : 'Bracket', wb, t, {
+      sections += sectionFn(t.type === 'double' ? 'Winners Bracket' : 'Bracket', wb, t, {
         connectRounds: true,
         colPrefix: 'wb',
-        showJumpBar: t.type === 'single' || filter === 'wb',
+        showJumpBar: !isVertical && (t.type === 'single' || filter === 'wb'),
       });
     }
     if (third.length > 0 && (filter === 'all' || filter === 'wb')) {
-      sections += renderTreeSection('3rd Place Match', third, t, {
+      sections += sectionFn('3rd Place Match', third, t, {
         connectRounds: false,
         colPrefix: 'third',
       });
     }
     if (lb.length > 0 && (filter === 'all' || filter === 'lb')) {
-      sections += renderTreeSection('Losers Bracket', lb, t, {
+      sections += sectionFn('Losers Bracket', lb, t, {
         connectRounds: true,
         colPrefix: 'lb',
-        showJumpBar: filter === 'lb',
+        showJumpBar: !isVertical && filter === 'lb',
       });
     }
     if (gf.length > 0 && (filter === 'all' || filter === 'gf')) {
-      sections += renderTreeSection('Grand Finals', gf, t, {
+      sections += sectionFn('Grand Finals', gf, t, {
         connectRounds: gf.length > 1,
         colPrefix: 'gf',
       });
     }
 
-    treeHtml = `${filterHtml}${sections}`;
+    treeHtml = `${controlsHtml}${sections}`;
   }
 
   container.innerHTML = `<div class="standings-stack">${podiumBannerHtml}${treeHtml}</div>`;
+
+  document.getElementById('btn-tree-orient')?.addEventListener('click', () => {
+    appState.ui.treeOrientation = isVertical ? 'horizontal' : 'vertical';
+    saveState();
+    render();
+  });
 
   document.getElementById('btn-tree-podium')?.addEventListener('click', () => {
     appState.tab = 'play';
@@ -1438,17 +1482,22 @@ function renderTreeTab(container) {
     btn.addEventListener('click', () => {
       const matchId = btn.dataset.treeScoreMatch;
       const slot = btn.dataset.treeScoreSlot;
-      const scrollPositions = Array.from(container.querySelectorAll('.bracket-scroll')).map(
-        (el) => el.scrollLeft
-      );
+      const prevWinY = window.scrollY;
+      const scrollPositions = Array.from(
+        container.querySelectorAll('.bracket-scroll, .vtree-scroll')
+      ).map((el) => el.scrollLeft);
+
       if (setMatchWinner(t, matchId, slot)) {
         appState.ui.lastResetSnapshot = null;
         saveState();
         render();
-        const restoredScrollers = document.querySelectorAll('#main-content .bracket-scroll');
+        const restoredScrollers = document.querySelectorAll(
+          '#main-content .bracket-scroll, #main-content .vtree-scroll'
+        );
         scrollPositions.forEach((left, i) => {
           if (restoredScrollers[i]) restoredScrollers[i].scrollLeft = left;
         });
+        window.scrollTo(0, prevWinY);
       }
     });
   });
@@ -1766,6 +1815,112 @@ function getEliminationStandings(t, podium) {
   return rows;
 }
 
+function renderVerticalGrandPrixTree(t, byRound, rounds, gf) {
+  return `
+    <section class="panel tree-panel">
+      <div class="section-bar" style="margin-bottom:8px;">
+        <span class="label-row">Grand Prix</span>
+        <span style="font-size:0.74rem;color:var(--text-muted);font-weight:700;">Vertical Tree</span>
+      </div>
+      <div class="vtree-scroll">
+        <div class="vtree-stack">
+          ${rounds
+            .map((r, idx) => {
+              const rMatches = byRound.get(r);
+              const sitOuts = getGrandPrixRoundSitOuts(t, r);
+              const singleCls = rMatches.length === 1 ? 'is-single' : '';
+              return `
+                <div class="vtree-round-block">
+                  <div class="vtree-round-hdr">
+                    Round ${r}${sitOuts.length > 0 ? ` · Out: ${escapeHtml(sitOuts.join(', '))}` : ''}
+                  </div>
+                  <div class="vtree-round-row">
+                    ${rMatches
+                      .map(
+                        (m) =>
+                          `<div class="vtree-node ${singleCls}">${renderTreeCard(t, m, {
+                            compact: true,
+                          })}</div>`
+                      )
+                      .join('')}
+                  </div>
+                </div>
+                ${idx < rounds.length - 1 || gf ? `<div class="vtree-flow-down" aria-hidden="true">↓</div>` : ''}
+              `;
+            })
+            .join('')}
+          ${
+            gf
+              ? `
+            <div class="vtree-round-block">
+              <div class="vtree-round-hdr">👑 Grand Final · Top 4</div>
+              <div class="vtree-round-row">
+                <div class="vtree-node is-single">${renderTreeCard(t, gf, { compact: true })}</div>
+              </div>
+            </div>
+          `
+              : ''
+          }
+        </div>
+      </div>
+    </section>
+  `;
+}
+
+function renderVerticalTreeSection(title, matches, t, { connectRounds = false } = {}) {
+  const byRound = groupMatchesByRound(matches);
+  const rounds = Array.from(byRound.keys()).sort((a, b) => a - b);
+  const maxRoundMatches = Math.max(...rounds.map((r) => byRound.get(r).length), 1);
+
+  return `
+    <section class="panel tree-panel">
+      <div class="section-bar" style="margin-bottom:8px;">
+        <span class="label-row">${escapeHtml(title)}</span>
+        <span style="font-size:0.74rem;color:var(--text-muted);font-weight:700;">Vertical Tree</span>
+      </div>
+      <div class="vtree-scroll">
+        <div class="vtree-stack">
+          ${rounds
+            .map((r, colIdx) => {
+              const rMatches = byRound.get(r);
+              const prevMatches = colIdx > 0 ? byRound.get(rounds[colIdx - 1]) : null;
+              const nextMatches = colIdx < rounds.length - 1 ? byRound.get(rounds[colIdx + 1]) : null;
+              const hdr = rMatches[0]?.label || `Round ${r}`;
+              const singleCls = !connectRounds || maxRoundMatches === 1 ? (rMatches.length === 1 ? 'is-single' : '') : '';
+
+              return `
+                <div class="vtree-round-block">
+                  ${!connectRounds && rounds.length > 1 ? `<div class="vtree-round-hdr">${escapeHtml(hdr)}</div>` : ''}
+                  <div class="vtree-round-row">
+                    ${rMatches
+                      .map((m, mIdx) => {
+                        const topCls = connectRounds && prevMatches ? 'has-top-in' : '';
+                        let botCls = '';
+                        if (connectRounds && nextMatches) {
+                          if (nextMatches.length === rMatches.length) {
+                            botCls = 'has-bottom-straight';
+                          } else if (nextMatches.length * 2 === rMatches.length) {
+                            botCls = mIdx % 2 === 0 ? 'has-bottom-right' : 'has-bottom-left';
+                          }
+                        }
+                        return `<div class="vtree-node ${singleCls} ${topCls} ${botCls}">${renderTreeCard(
+                          t,
+                          m,
+                          { compact: true }
+                        )}</div>`;
+                      })
+                      .join('')}
+                  </div>
+                </div>
+              `;
+            })
+            .join('')}
+        </div>
+      </div>
+    </section>
+  `;
+}
+
 function renderTreeSection(
   title,
   matches,
@@ -1836,10 +1991,15 @@ function renderTreeSection(
   `;
 }
 
-function renderTreeCard(t, m) {
+function renderTreeCard(t, m, { compact = false } = {}) {
   const playable = isMatchPlayable(t, m);
   const complete = isMatchComplete(t, m);
   const isGp = m.bracket === 'gp';
+
+  let displayLabel = m.label;
+  if (compact && (isGp || m.bracket === 'rr')) {
+    displayLabel = displayLabel.replace(/^Round \d+\s*•\s*/, '');
+  }
 
   let status = 'TBD';
   if (m.autoBye) status = 'BYE';
@@ -1848,16 +2008,26 @@ function renderTreeCard(t, m) {
     if (t.matchSize === 4) {
       const realCount = m.slots.filter((s) => s && !isBye(s)).length;
       const needed = m.isFinal || isGp ? Math.min(3, realCount) : Math.min(2, realCount);
-      status = m.isFinal || isGp ? `TAP 1ST–${needed === 3 ? '3RD' : '2ND'}` : 'TAP TOP 2';
+      if (compact) {
+        status = m.isFinal || isGp ? `1ST–${needed === 3 ? '3RD' : '2ND'}` : 'TOP 2';
+      } else {
+        status = m.isFinal || isGp ? `TAP 1ST–${needed === 3 ? '3RD' : '2ND'}` : 'TAP TOP 2';
+      }
     } else {
-      status = 'TAP WINNER';
+      status = compact ? 'TAP' : 'TAP WINNER';
     }
   }
 
   let rowsHtml = '';
   if (t.matchSize === 4) {
     let realVisIdx = 0;
-    const rankLabels = isGp ? ['🥇 +4', '🥈 +3', '🥉 +2'] : ['🥇 1ST', '🥈 2ND', '🥉 3RD'];
+    const rankLabels = isGp
+      ? compact
+        ? ['🥇+4', '🥈+3', '🥉+2']
+        : ['🥇 +4', '🥈 +3', '🥉 +2']
+      : compact
+      ? ['🥇1st', '🥈2nd', '🥉3rd']
+      : ['🥇 1ST', '🥈 2ND', '🥉 3RD'];
 
     rowsHtml = m.slots
       .map((p, idx) => {
@@ -1876,7 +2046,7 @@ function renderTreeCard(t, m) {
         if (rankIdx !== -1) {
           badgeHtml = `<span class="rank-pill r${rankIdx + 1}">${rankLabels[rankIdx]}</span>`;
         } else if (isGp && complete && !isEmptyOrBye) {
-          badgeHtml = `<span class="rank-pill r4">4TH +1</span>`;
+          badgeHtml = `<span class="rank-pill r4">${compact ? '4th' : '4TH +1'}</span>`;
         }
 
         const classes = [
@@ -1911,7 +2081,9 @@ function renderTreeCard(t, m) {
         const canTap = playable && !isEmptyOrBye;
         const stripeCls = canTap ? `has-stripe p${sIdx + 1}` : '';
         const name = p ? (isBye(p) ? 'BYE' : escapeHtml(p.name)) : 'TBD';
-        const badgeHtml = isWin ? `<span class="rank-pill win">✓ WIN</span>` : '';
+        const badgeHtml = isWin
+          ? `<span class="rank-pill win">${compact ? '✓' : '✓ WIN'}</span>`
+          : '';
 
         const classes = [
           'tree-row-btn',
@@ -1938,9 +2110,9 @@ function renderTreeCard(t, m) {
   }
 
   return `
-    <div class="tree-card ${m.autoBye ? 'is-bye' : ''}">
+    <div class="tree-card ${compact ? 'vtree-compact' : ''} ${m.autoBye ? 'is-bye' : ''}">
       <div class="tree-meta">
-        <span>${escapeHtml(m.label)}</span>
+        <span>${escapeHtml(displayLabel)}</span>
         <span class="tree-meta-right">
           <span>${status}</span>
           ${
