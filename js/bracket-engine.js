@@ -1,7 +1,7 @@
 /**
  * Pure tournament bracket engine supporting:
- * - Single Elimination (1v1 or 1v1v1v1 4-player heats)
- * - Double Elimination (1v1 or 1v1v1v1 4-player heats)
+ * - Single Elimination (1v1 or 4-player free-for-all heats)
+ * - Double Elimination (1v1 or 4-player free-for-all heats)
  * - Round Robin (1v1)
  *
  * Designed for zero-dependency ES module usage in browser or tests.
@@ -425,7 +425,7 @@ function buildRoundRobin(participants) {
   return { matches, meta: { rounds } };
 }
 
-/* ==================== 4-PLAYER (1v1v1v1) BUILDERS ==================== */
+/* ==================== 4-PLAYER FREE-FOR-ALL BUILDERS ==================== */
 
 function distributeIntoPodHeats(participants, numHeats) {
   const heats = Array.from({ length: numHeats }, () => []);
@@ -1110,9 +1110,14 @@ export function swapSlots(state, matchId1, slot1, matchId2, slot2) {
   if (state.matchSize === 4) {
     const i1 = Number(slot1);
     const i2 = Number(slot2);
-    const temp = m1.slots[i1];
-    m1.slots[i1] = m2.slots[i2];
-    m2.slots[i2] = temp;
+    const p1 = m1.slots[i1];
+    const p2 = m2.slots[i2];
+    if (m1.id !== m2.id) {
+      if (!isBye(p2) && m1.slots.some((s, idx) => idx !== i1 && s?.id === p2?.id)) return false;
+      if (!isBye(p1) && m2.slots.some((s, idx) => idx !== i2 && s?.id === p1?.id)) return false;
+    }
+    m1.slots[i1] = p2;
+    m2.slots[i2] = p1;
     if (m1.autoBye) {
       m1.rankings = [];
       m1.autoBye = false;
@@ -1122,9 +1127,16 @@ export function swapSlots(state, matchId1, slot1, matchId2, slot2) {
       m2.autoBye = false;
     }
   } else {
-    const temp = m1[slot1];
-    m1[slot1] = m2[slot2];
-    m2[slot2] = temp;
+    const p1 = m1[slot1];
+    const p2 = m2[slot2];
+    if (state.type === 'round_robin' && m1.id !== m2.id) {
+      const other1 = slot1 === 'a' ? m1.b : m1.a;
+      const other2 = slot2 === 'a' ? m2.b : m2.a;
+      if (!isBye(p2) && other1?.id === p2?.id) return false;
+      if (!isBye(p1) && other2?.id === p1?.id) return false;
+    }
+    m1[slot1] = p2;
+    m2[slot2] = p1;
     if (m1.autoBye) {
       m1.winner = null;
       m1.autoBye = false;
@@ -1277,4 +1289,114 @@ export function getPodium(state) {
 function isThirdMatchBye(m) {
   if (!m) return true;
   return Boolean(m.a && m.b && isBye(m.a) && isBye(m.b));
+}
+
+export function isMatchPlayable(state, match) {
+  if (!match || match.autoBye) return false;
+  if (state.matchSize === 4) {
+    return (
+      match.slots.every((s) => s !== null) &&
+      match.slots.filter((s) => !isBye(s)).length >= 2
+    );
+  }
+  return Boolean(match.a && match.b && !isBye(match.a) && !isBye(match.b));
+}
+
+export function isMatchComplete(state, match) {
+  if (!match) return false;
+  if (match.autoBye) return true;
+  if (state.matchSize === 4) {
+    if (!match.slots.every((s) => s !== null)) return false;
+    const realCount = match.slots.filter((s) => !isBye(s)).length;
+    const needed =
+      match.isFinal || match.bracket === 'gp'
+        ? Math.min(3, realCount)
+        : Math.min(2, realCount);
+    return match.rankings.length >= needed;
+  }
+  return Boolean(match.winner);
+}
+
+export function getOrderedPlayableMatches(state) {
+  const byRoundIndex = (a, b) => a.round - b.round || a.index - b.index;
+
+  if (state.type === 'grand_prix') {
+    const gp = state.matches.filter((m) => m.bracket === 'gp').sort(byRoundIndex);
+    const gf = state.matches.find((m) => m.id === 'gf_m1');
+    return gf ? [...gp, gf] : gp;
+  }
+
+  if (state.type === 'round_robin') {
+    return state.matches
+      .filter((m) => m.bracket === 'rr' && !m.autoBye && !isBye(m.a) && !isBye(m.b))
+      .sort(byRoundIndex);
+  }
+
+  if (
+    state.type === 'single' ||
+    (state.type === 'double' && state.matchSize === 4 && state.participants.length <= 4)
+  ) {
+    const wb = state.matches.filter((m) => m.bracket === 'wb').sort(byRoundIndex);
+    const third = state.matches.find((m) => m.id === 'third_m1');
+    const result = [];
+    for (const m of wb) {
+      if (m.round === state.meta.wbRounds && third && !third.autoBye && !isThirdMatchBye(third)) {
+        result.push(third);
+      }
+      if (!m.autoBye) result.push(m);
+    }
+    return result;
+  }
+
+  if (state.type === 'double') {
+    const map = getMatchMap(state);
+    const wbByRound = new Map();
+    const lbByRound = new Map();
+    for (const m of state.matches) {
+      if (m.bracket === 'wb') {
+        if (!wbByRound.has(m.round)) wbByRound.set(m.round, []);
+        wbByRound.get(m.round).push(m);
+      } else if (m.bracket === 'lb') {
+        if (!lbByRound.has(m.round)) lbByRound.set(m.round, []);
+        lbByRound.get(m.round).push(m);
+      }
+    }
+
+    const ordered = [];
+    const r1 = (wbByRound.get(1) || []).sort(byRoundIndex);
+    ordered.push(...r1);
+
+    for (let r = 2; r <= state.meta.wbRounds; r++) {
+      const lbMinor = lbByRound.get(2 * (r - 1) - 1);
+      if (lbMinor) ordered.push(...lbMinor.sort(byRoundIndex));
+      const wbR = wbByRound.get(r);
+      if (wbR) ordered.push(...wbR.sort(byRoundIndex));
+      const lbMajor = lbByRound.get(2 * (r - 1));
+      if (lbMajor) ordered.push(...lbMajor.sort(byRoundIndex));
+    }
+
+    const gf1 = map.get('gf_m1');
+    if (gf1) ordered.push(gf1);
+    const gf2 = map.get('gf_m2');
+    if (gf2 && gf2.a && gf2.b) ordered.push(gf2);
+
+    return ordered.filter((m) => !m.autoBye);
+  }
+
+  return state.matches.filter((m) => !m.autoBye);
+}
+
+export function getGrandPrixRoundSitOuts(state, roundNumber) {
+  if (state.type !== 'grand_prix') return [];
+  const activeIds = new Set();
+  for (const m of state.matches) {
+    if (m.bracket === 'gp' && m.round === roundNumber) {
+      for (const s of m.slots) {
+        if (s && !isBye(s)) activeIds.add(s.id);
+      }
+    }
+  }
+  return state.participants
+    .filter((p) => !activeIds.has(p.id))
+    .map((p) => p.name);
 }
