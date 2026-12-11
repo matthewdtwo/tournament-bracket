@@ -10,18 +10,7 @@ import {
   isBye,
 } from './bracket-engine.js';
 
-const STORAGE_KEY = 'party_bracket_state_v1';
-
-const SAMPLE_ROSTER = [
-  'Mario',
-  'Luigi',
-  'Peach',
-  'Yoshi',
-  'Bowser',
-  'Toad',
-  'DK',
-  'Rosalina',
-];
+const STORAGE_KEY = 'party_bracket_state_v2';
 
 const appState = loadState();
 
@@ -30,10 +19,10 @@ function defaultState() {
     view: 'setup', // 'setup' | 'bracket'
     setup: {
       name: 'Mario Kart Party Cup',
-      type: 'single', // 'single' | 'double' | 'round_robin'
+      type: 'grand_prix', // 'grand_prix' | 'single' | 'double' | 'round_robin'
       participants: [],
       options: {
-        matchSize: 2, // 2 (1v1) | 4 (1v1v1v1)
+        matchSize: 2, // 2 (1v1 Head-to-Head) | 4 (4-Player Free-for-All)
         thirdPlaceMatch: true,
         grandFinalsReset: true,
         gpRounds: 3,
@@ -46,7 +35,6 @@ function defaultState() {
       swapSelected: null, // { matchId, slot }
       filter: 'all', // 'all' | 'wb' | 'lb' | 'gf'
       mobileStacked: true,
-      showBulk: false,
     },
   };
 }
@@ -137,8 +125,6 @@ function renderHeader() {
     actions.innerHTML = `
       ${themeBtnHtml}
       <button type="button" class="btn btn-secondary btn-sm" id="btn-back-setup">⚙️ Setup</button>
-      <button type="button" class="btn btn-secondary btn-sm" id="btn-print-bracket">🖨️ Print</button>
-      <button type="button" class="btn btn-secondary btn-sm" id="btn-share-results">📋 Share</button>
     `;
     document.getElementById('btn-back-setup').addEventListener('click', () => {
       appState.view = 'setup';
@@ -147,10 +133,6 @@ function renderHeader() {
       saveState();
       render();
     });
-    document.getElementById('btn-print-bracket').addEventListener('click', () => {
-      window.print();
-    });
-    document.getElementById('btn-share-results').addEventListener('click', copyResultsSummary);
   } else if (appState.tournament) {
     actions.innerHTML = `
       ${themeBtnHtml}
@@ -208,7 +190,9 @@ function renderSetupView(container) {
   container.innerHTML = `
     <div class="setup-grid">
       <section class="card">
-        <h2 class="card-title">1. Tournament Settings</h2>
+        <h2 class="card-title">
+          <span class="step-title"><span class="step-num">1</span> Tournament Settings</span>
+        </h2>
 
         <label class="field-label" for="tournament-name">Tournament Name</label>
         <input
@@ -275,14 +259,14 @@ function renderSetupView(container) {
                 class="segment-btn ${(options.matchSize || 2) === 2 ? 'selected' : ''}"
                 data-match-size="2"
               >
-                ⚔️ 1v1 (2 Players)
+                ⚔️ 1v1 Head-to-Head
               </button>
               <button
                 type="button"
                 class="segment-btn ${options.matchSize === 4 ? 'selected' : ''}"
                 data-match-size="4"
               >
-                🏎️ 1v1v1v1 (4 Players)
+                🏎️ 4-Player Free-for-All
               </button>
             </div>
           </div>
@@ -315,47 +299,26 @@ function renderSetupView(container) {
 
       <section class="card">
         <h2 class="card-title">
-          <span>2. Participants (${participants.length})</span>
-          <button type="button" class="btn btn-ghost btn-sm" id="btn-shuffle">🔀 Shuffle</button>
+          <span class="step-title"><span class="step-num">2</span> Players (${participants.length})</span>
+          <div style="display:flex; gap:6px;">
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-shuffle">🔀 Shuffle</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="btn-clear-players">Clear</button>
+          </div>
         </h2>
 
-        <form id="add-participant-form" class="add-row">
-          <input
-            id="participant-input"
+        <div class="bulk-box" style="margin-bottom: 14px;">
+          <label class="field-label" for="bulk-textarea">
+            Enter players (one per line or comma-separated)
+          </label>
+          <textarea
+            id="bulk-textarea"
             class="input"
-            type="text"
-            maxlength="32"
-            placeholder="Enter player name..."
-            autocomplete="off"
-          />
-          <button type="submit" class="btn btn-secondary">+ Add</button>
-        </form>
-
-        <div class="quick-actions">
-          <button type="button" class="btn btn-secondary btn-sm" id="btn-toggle-bulk">
-            ${appState.ui.showBulk ? 'Hide Bulk Paste' : '📋 Bulk Paste'}
-          </button>
-          <button type="button" class="btn btn-secondary btn-sm" id="btn-sample-roster">
-            🏎️ Mario Kart 8
-          </button>
-          <button type="button" class="btn btn-ghost btn-sm" id="btn-clear-players">
-            Clear All
-          </button>
-        </div>
-
-        ${
-          appState.ui.showBulk
-            ? `
-          <div class="bulk-box">
-            <label class="field-label" for="bulk-textarea">Paste names (one per line or comma-separated)</label>
-            <textarea id="bulk-textarea" class="input" placeholder="Mario, Luigi, Peach, Toad..."></textarea>
-            <div style="margin-top: 8px; display: flex; justify-content: flex-end; gap: 8px;">
-              <button type="button" class="btn btn-primary btn-sm" id="btn-apply-bulk">Add Names</button>
-            </div>
+            placeholder="Alex, Jordan, Sam, Taylor..."
+          ></textarea>
+          <div style="margin-top: 8px; display: flex; justify-content: flex-end;">
+            <button type="button" class="btn btn-secondary btn-sm" id="btn-apply-bulk">+ Add Players</button>
           </div>
-        `
-            : ''
-        }
+        </div>
 
         ${
           participants.length === 0
@@ -467,48 +430,23 @@ function renderSetupView(container) {
     });
   }
 
-  document.getElementById('add-participant-form').addEventListener('submit', (e) => {
-    e.preventDefault();
-    const input = document.getElementById('participant-input');
-    const val = input.value.trim();
-    if (!val) return;
-    addParticipants([val]);
-    input.value = '';
-    render();
-    document.getElementById('participant-input')?.focus();
-  });
-
-  document.getElementById('btn-toggle-bulk').addEventListener('click', () => {
-    appState.ui.showBulk = !appState.ui.showBulk;
-    render();
-  });
-
   const applyBulk = document.getElementById('btn-apply-bulk');
   if (applyBulk) {
     applyBulk.addEventListener('click', () => {
-      const text = document.getElementById('bulk-textarea').value;
+      const textarea = document.getElementById('bulk-textarea');
+      const text = textarea.value;
       const names = text
         .split(/[\n,]+/)
         .map((s) => s.trim())
         .filter(Boolean);
       if (names.length > 0) {
         addParticipants(names);
-        appState.ui.showBulk = false;
+        textarea.value = '';
         showToast(`Added ${names.length} player${names.length > 1 ? 's' : ''}`);
         render();
       }
     });
   }
-
-  document.getElementById('btn-sample-roster').addEventListener('click', () => {
-    appState.setup.participants = SAMPLE_ROSTER.map((n, i) => ({
-      id: `p_${Date.now()}_${i}`,
-      name: n,
-    }));
-    saveState();
-    showToast('Loaded Mario Kart 8 roster');
-    render();
-  });
 
   document.getElementById('btn-clear-players').addEventListener('click', () => {
     appState.setup.participants = [];
@@ -679,7 +617,7 @@ function renderPodiumBanner(t, podium, formatLabel) {
       : t.type === 'single'
       ? t.meta.hasThirdPlace
       : t.participants.length >= 3;
-  const modeTag = t.matchSize === 4 ? ' • 1v1v1v1' : '';
+  const modeTag = t.matchSize === 4 && t.type !== 'grand_prix' ? ' • 4-Player Free-for-All' : '';
 
   return `
     <section class="podium-banner">
@@ -1212,27 +1150,6 @@ function bindBracketEvents() {
       }
     });
   });
-}
-
-async function copyResultsSummary() {
-  const t = appState.tournament;
-  if (!t) return;
-  const podium = getPodium(t);
-  const lines = [
-    `🏆 ${t.name}`,
-    `🥇 1st: ${podium.first ? podium.first.name : 'TBD'}`,
-    `🥈 2nd: ${podium.second ? podium.second.name : 'TBD'}`,
-  ];
-  if (podium.third) {
-    lines.push(`🥉 3rd: ${podium.third.name}`);
-  }
-  const text = lines.join('\n');
-  try {
-    await navigator.clipboard.writeText(text);
-    showToast('Results copied to clipboard!');
-  } catch {
-    showToast('Could not copy automatically');
-  }
 }
 
 render();
