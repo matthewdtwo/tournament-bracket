@@ -131,7 +131,7 @@ export function createTournament({
     matchSize,
     thirdPlaceMatch: options.thirdPlaceMatch ?? true,
     grandFinalsReset: options.grandFinalsReset ?? true,
-    gpRounds: Math.max(1, Math.min(8, Number(options.gpRounds) || 3)),
+    gpRounds: Math.max(1, Math.min(8, Number(options.gpRounds) || 2)),
   };
 
   let matches = [];
@@ -618,7 +618,7 @@ function buildPodDoubleElimination(participants) {
 
 const GP_POINTS = [4, 3, 2, 1];
 
-function buildGrandPrix(participants, gpRounds = 3) {
+function buildGrandPrix(participants, gpRounds = 2) {
   const n = participants.length;
   const heatsPerRound = Math.max(1, Math.floor(n / 4));
   const activePerRound = Math.min(n, heatsPerRound * 4);

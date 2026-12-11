@@ -33,7 +33,7 @@ function defaultState() {
         matchSize: 2, // 2 (1v1 Head-to-Head) | 4 (4-Player Free-for-All)
         thirdPlaceMatch: true,
         grandFinalsReset: true,
-        gpRounds: 3,
+        gpRounds: 2,
       },
     },
     tournament: null,
@@ -58,6 +58,23 @@ function parseNames(raw) {
       id: `p_${idx + 1}_${name.toLowerCase().replace(/[^a-z0-9]/g, '') || 'r'}`,
       name,
     }));
+}
+
+function getDuplicateNames(participants) {
+  const firstSeen = new Map();
+  const dupKeys = new Set();
+  const dups = [];
+  for (const p of participants) {
+    const key = p.name.trim().toLowerCase();
+    if (!key) continue;
+    if (!firstSeen.has(key)) {
+      firstSeen.set(key, p.name.trim());
+    } else if (!dupKeys.has(key)) {
+      dupKeys.add(key);
+      dups.push(firstSeen.get(key));
+    }
+  }
+  return dups;
 }
 
 function loadState() {
@@ -388,7 +405,7 @@ function renderSetupView(container) {
               (r) => `
             <button
               type="button"
-              class="seg-pill ${(options.gpRounds || 3) === r ? 'selected' : ''}"
+              class="seg-pill ${(options.gpRounds || 2) === r ? 'selected' : ''}"
               data-gp-rounds="${r}"
             >
               ${r} Rounds
@@ -440,6 +457,8 @@ function renderSetupView(container) {
     `;
   }
 
+  const dups = getDuplicateNames(participants);
+
   container.innerHTML = `
     <div class="setup-stack">
       <section class="panel">
@@ -458,6 +477,12 @@ function renderSetupView(container) {
           class="input roster-input"
           placeholder="Enter names (one per line or comma-separated)&#10;Alex, Jordan, Sam, Taylor..."
         >${escapeHtml(rawNames)}</textarea>
+        <div id="dup-warning" class="dup-warning ${dups.length ? '' : 'hidden'}" role="alert">
+          <span id="dup-warning-text">⚠️ Duplicate name${dups.length > 1 ? 's' : ''}: ${escapeHtml(
+            dups.join(', ')
+          )}</span>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-dedupe-names">Remove dupes</button>
+        </div>
       </section>
 
       <section class="panel" style="display:flex; flex-direction:column; gap:10px;">
@@ -507,6 +532,20 @@ function renderSetupView(container) {
   const textarea = document.getElementById('roster-textarea');
   const countPill = document.getElementById('player-count-pill');
   const genBtn = document.getElementById('btn-generate');
+  const dupWarning = document.getElementById('dup-warning');
+  const dupWarningText = document.getElementById('dup-warning-text');
+
+  function updateDuplicateWarning() {
+    const currentDups = getDuplicateNames(appState.setup.participants);
+    if (currentDups.length > 0) {
+      dupWarningText.textContent = `⚠️ Duplicate name${
+        currentDups.length > 1 ? 's' : ''
+      }: ${currentDups.join(', ')}`;
+      dupWarning.classList.remove('hidden');
+    } else {
+      dupWarning.classList.add('hidden');
+    }
+  }
 
   textarea.addEventListener('input', (e) => {
     const prevHasNames = appState.setup.rawNames.trim().length > 0;
@@ -518,11 +557,36 @@ function renderSetupView(container) {
     countPill.textContent = String(n);
     genBtn.textContent = `Build Lineup (${n} Players) →`;
     genBtn.disabled = n < 2;
+    updateDuplicateWarning();
     saveState();
     const nowHasNames = e.target.value.trim().length > 0;
     if (hadUndo || prevHasNames !== nowHasNames) {
       renderHeader(false);
     }
+  });
+
+  document.getElementById('btn-dedupe-names').addEventListener('click', () => {
+    const seen = new Set();
+    const deduped = [];
+    for (const p of appState.setup.participants) {
+      const key = p.name.trim().toLowerCase();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      deduped.push(p.name.trim());
+    }
+    const nextRaw = deduped.join('\n');
+    appState.setup.rawNames = nextRaw;
+    appState.setup.participants = parseNames(nextRaw);
+    appState.ui.lastResetSnapshot = null;
+    textarea.value = nextRaw;
+    const n = appState.setup.participants.length;
+    countPill.textContent = String(n);
+    genBtn.textContent = `Build Lineup (${n} Players) →`;
+    genBtn.disabled = n < 2;
+    updateDuplicateWarning();
+    saveState();
+    renderHeader(false);
+    showToast('Removed duplicates');
   });
 
   document.getElementById('btn-shuffle-names').addEventListener('click', () => {
@@ -537,6 +601,7 @@ function renderSetupView(container) {
     appState.setup.participants = parseNames(nextRaw);
     appState.ui.lastResetSnapshot = null;
     textarea.value = nextRaw;
+    updateDuplicateWarning();
     saveState();
     renderHeader(false);
     showToast('Shuffled player order');
@@ -550,6 +615,7 @@ function renderSetupView(container) {
     countPill.textContent = '0';
     genBtn.textContent = 'Build Lineup (0 Players) →';
     genBtn.disabled = true;
+    updateDuplicateWarning();
     saveState();
     renderHeader(false);
     textarea.focus();

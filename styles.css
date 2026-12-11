@@ -156,17 +156,30 @@ button {
   font-weight: 800;
   letter-spacing: -0.02em;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-@media (max-width: 420px) {
+@media (max-width: 440px) {
+  .top-header {
+    padding: 7px 9px;
+    gap: 6px;
+  }
+  .brand {
+    gap: 7px;
+  }
   .brand-icon {
-    width: 28px;
-    height: 28px;
-    font-size: 0.95rem;
+    width: 26px;
+    height: 26px;
+    font-size: 0.9rem;
     border-radius: 8px;
   }
   .brand-title {
-    font-size: 0.92rem;
+    font-size: 0.86rem;
+  }
+  .top-header .btn-sm {
+    padding: 0 7px;
+    font-size: 0.76rem;
   }
 }
 
@@ -174,6 +187,7 @@ button {
   display: flex;
   align-items: center;
   gap: 5px;
+  flex-shrink: 0;
 }
 
 .top-header .btn-sm {
@@ -350,6 +364,25 @@ textarea.roster-input {
   height: 112px;
   resize: none;
   line-height: 1.45;
+}
+
+.dup-warning {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  color: var(--gold);
+  font-size: 0.8rem;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dup-warning.hidden {
+  display: none;
 }
 
 .format-grid {

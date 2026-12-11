@@ -1,4 +1,4 @@
-# Party Bracket
+# Tournament Bracket
 
 A mobile-friendly, zero-dependency tournament bracket generator built for couch gaming parties (Mario Kart, Smash Bros, FIFA, etc.).
 
